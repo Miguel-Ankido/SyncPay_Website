@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { supabase } from '../lib/supabase';
 
 interface WaitlistModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess?: () => void;
 }
 
 export const WaitlistModal: React.FC<WaitlistModalProps> = ({ isOpen, onClose, onSuccess }) => {
@@ -15,34 +16,50 @@ export const WaitlistModal: React.FC<WaitlistModalProps> = ({ isOpen, onClose, o
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim()) return;
+    const cleanEmail = email.trim().toLowerCase();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!cleanEmail || !emailRegex.test(cleanEmail)) {
+      setStatusMessage({ type: 'error', text: 'Por favor, informe um endereço de e-mail válido.' });
+      return;
+    }
 
     setLoading(true);
     setStatusMessage(null);
 
     try {
-      const response = await fetch('http://localhost:5000/api/waitlist', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email: email.trim() }),
-      });
+      // Inserção direta na tabela 'waitlist' do Supabase
+      const { error } = await supabase
+        .from('waitlist')
+        .insert([{ email: cleanEmail }]);
 
-      const data = await response.json();
-
-      if (response.ok && data.success) {
-        setStatusMessage({ type: 'success', text: data.message });
-        setEmail('');
-        onSuccess();
+      if (error) {
+        // Código 23505: violação de restrição única (e-mail já cadastrado)
+        if (
+          error.code === '23505' ||
+          error.message.toLowerCase().includes('duplicate') ||
+          error.message.toLowerCase().includes('unique')
+        ) {
+          setStatusMessage({
+            type: 'success',
+            text: 'Este e-mail já se encontra registado na lista de espera iOS! Avisaremos no lançamento.',
+          });
+        } else {
+          throw error;
+        }
       } else {
-        setStatusMessage({ type: 'error', text: data.message || 'Erro ao registrar e-mail.' });
+        setStatusMessage({
+          type: 'success',
+          text: '🎉 E-mail registado com sucesso!',
+        });
+        setEmail('');
+        if (onSuccess) onSuccess();
       }
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      console.error('Erro ao registar na waitlist:', err);
       setStatusMessage({
         type: 'error',
-        text: 'Não foi possível conectar ao servidor. Verifique se o backend está em execução.',
+        text: err?.message || 'Ocorreu um erro ao registar o seu e-mail. Tente novamente mais tarde.',
       });
     } finally {
       setLoading(false);
@@ -76,7 +93,7 @@ export const WaitlistModal: React.FC<WaitlistModalProps> = ({ isOpen, onClose, o
             SyncPay no iOS (iPhone)
           </h3>
           <p className="mt-2 text-sm text-slate-300">
-            A versão para iPhone está em desenvolvimento. Deixe seu e-mail para receber acesso antecipado ao TestFlight.
+            A versão para iPhone está em desenvolvimento. Deixe o seu e-mail para receber acesso antecipado ao TestFlight.
           </p>
         </div>
 
@@ -121,7 +138,7 @@ export const WaitlistModal: React.FC<WaitlistModalProps> = ({ isOpen, onClose, o
                   <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
                 </svg>
-                <span>Cadastrando...</span>
+                <span>A registar...</span>
               </>
             ) : (
               <span>Entrar na Lista VIP iOS</span>

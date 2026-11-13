@@ -1,12 +1,11 @@
 import React from 'react';
 
 interface HeroProps {
-  onDownloadApk: () => void;
   onOpenWaitlist: () => void;
-  downloadCount: number;
+  downloadCount?: number;
 }
 
-export const Hero: React.FC<HeroProps> = ({ onDownloadApk, onOpenWaitlist, downloadCount }) => {
+export const Hero: React.FC<HeroProps> = ({ onOpenWaitlist, downloadCount = 0 }) => {
   return (
     <section className="relative overflow-hidden pt-12 pb-24 md:pt-20 md:pb-32">
       {/* Background Glow Orbs */}
@@ -51,17 +50,19 @@ export const Hero: React.FC<HeroProps> = ({ onDownloadApk, onOpenWaitlist, downl
 
           {/* Botões de Ação (CTAs) */}
           <div className="mt-10 flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
-            {/* CTA Primário: Verde Neon */}
-            <button
-              onClick={onDownloadApk}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl font-black text-slate-950 bg-neon hover:bg-neon-hover hover:shadow-neon hover:-translate-y-0.5 active:translate-y-0 transition-all duration-300 text-base group"
+            {/* CTA Primário: Verde Neon com link direto para Release do GitHub */}
+            <a
+              href="https://github.com/Miguel-Ankido/SmartFinance/releases/latest/download/SyncPay.apk"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-3 px-8 py-4 rounded-2xl font-black text-slate-950 bg-neon hover:bg-neon-hover hover:shadow-neon hover:-translate-y-0.5 active:translate-y-0 transition-all duration-300 text-base group text-decoration-none"
             >
               <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
                 <path d="M17.523 15.3414c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.551 0 .9993.4482.9993.9993s-.4483.9997-.9993.9997m-11.046 0c-.5511 0-.9993-.4486-.9993-.9997s.4482-.9993.9993-.9993c.5511 0 .9993.4482.9993.9993s-.4482.9997-.9993.9997m11.4045-6.02l1.9973-3.4592a.416.416 0 00-.1521-.5676.416.416 0 00-.5676.1521l-2.0223 3.503C15.5902 8.411 13.8559 8.125 12 8.125s-3.5902.286-5.1368.8247L4.8409 5.4467a.4161.4161 0 00-.5677-.1521.4157.4157 0 00-.152 5676l1.9972 3.4592C2.6889 11.1867.3438 14.6581.3438 18.7083h23.3124c0-4.0502-2.3451-7.5216-5.7744-9.3869" />
               </svg>
               <span>Baixar para Android (.apk)</span>
               <span className="text-xs bg-slate-950/20 px-2 py-0.5 rounded-md font-bold">Grátis</span>
-            </button>
+            </a>
 
             {/* CTA Secundário: Lista de Espera iOS */}
             <button
