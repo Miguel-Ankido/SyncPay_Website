@@ -1,0 +1,36 @@
+# Node / Dependências
+node_modules/
+*/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Variáveis de ambiente
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Build de produção (Frontend)
+dist/
+frontend/dist/
+build/
+
+# Ficheiros pesados (O APK tem ~170MB e o GitHub bloqueia arquivos > 100MB)
+backend/downloads/*.apk
+!backend/downloads/.gitkeep
+
+# Dados dinâmicos do backend (JSONs locais de waitlist e stats)
+backend/data/*.json
+!backend/data/.gitkeep
+
+# Arquivos do Sistema Operacional
+.DS_Store
+Thumbs.db
+
+# Logs e temporários
+*.log
+.eslintcache
