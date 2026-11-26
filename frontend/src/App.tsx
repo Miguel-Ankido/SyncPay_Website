@@ -142,10 +142,10 @@ export function App() {
 
       {isAuthModalVisible && (
         <AuthModal
-          key={authModalState.instanceKey}
+          key={isPasswordRecovery ? 'recovery-active' : authModalState.instanceKey}
           initialMode={isPasswordRecovery ? 'RESET' : authModalState.mode}
           initialResetStep={
-            !authModalState.open && isPasswordRecovery ? 'NEW_PASSWORD' : 'REQUEST_EMAIL'
+            isPasswordRecovery ? 'NEW_PASSWORD' : 'REQUEST_EMAIL'
           }
           onClose={() => {
             void cancelPasswordRecovery();

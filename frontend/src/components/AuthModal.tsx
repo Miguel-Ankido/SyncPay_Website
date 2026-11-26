@@ -38,6 +38,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     verifyPasswordResetCode,
     completePasswordReset,
     cancelPasswordRecovery,
+    isPasswordRecovery,
   } = useAuth();
 
   const [mode, setMode] = useState<'LOGIN' | 'REGISTER' | 'RESET'>(initialMode);
@@ -64,6 +65,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (isPasswordRecovery) {
+      setMode('RESET');
+      setResetStep('NEW_PASSWORD');
+      setErrorMessage('');
+      setSuccessMessage('Sessão de recuperação validada! Defina sua nova senha abaixo.');
+    }
+  }, [isPasswordRecovery]);
 
   const switchMode = async (nextMode: 'LOGIN' | 'REGISTER' | 'RESET') => {
     if (nextMode !== 'RESET') {
@@ -423,6 +433,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   Trocar e-mail
                 </button>
               </div>
+
+              <p className="mt-3 text-center text-xs text-slate-400">
+                Se recebeu um link no e-mail, basta clicar no botão{' '}
+                <strong className="text-slate-200">Reset password</strong> para redefinir direto.
+              </p>
             </div>
           )}
 
