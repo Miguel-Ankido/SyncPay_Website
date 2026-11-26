@@ -4,7 +4,8 @@
 
 @layer base {
   body {
-    @apply bg-background text-slate-100 antialiased selection:bg-neon selection:text-slate-900;
+    @apply bg-[#0c0714] text-slate-100 antialiased selection:bg-neon selection:text-slate-950;
+    background-image: radial-gradient(circle at 50% 0%, rgba(37, 13, 48, 0.55) 0%, rgba(12, 7, 20, 0) 60%);
     overflow-x: hidden;
   }
 }
@@ -12,14 +13,15 @@
 /* Custom subtle scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0F172A;
+  background: #0c0714;
 }
 ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #371547;
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #581c87;
 }

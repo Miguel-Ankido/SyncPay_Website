@@ -1,0 +1,211 @@
+import type { AccountType, CategoryId, PaymentMethod, Transaction } from '../types/finance';
+
+const BANK_PREFIX = '[bank=';
+
+/**
+ * Mantém compatibilidade 100% bidirecional com o app mobile SmartFinance,
+ * que armazena a instituição bancária no início de `description`.
+ */
+export function encodeBankDescription(bankName: string, note?: string): string {
+  const cleanBank = (bankName || 'Manual').trim();
+  const cleanNote = (note || '').trim();
+  if (!cleanBank) {
+    return cleanNote;
+  }
+  return cleanNote ? `${BANK_PREFIX}${cleanBank}]\n${cleanNote}` : `${BANK_PREFIX}${cleanBank}]`;
+}
+
+export function decodeBankDescription(description?: string | null): { bankName: string; note?: string } {
+  if (!description) {
+    return { bankName: 'Manual', note: undefined };
+  }
+  if (!description.startsWith(BANK_PREFIX)) {
+    return { bankName: 'Manual', note: description || undefined };
+  }
+  const endIdx = description.indexOf(']');
+  if (endIdx <= BANK_PREFIX.length) {
+    return { bankName: 'Manual', note: description };
+  }
+  const bankName = description.substring(BANK_PREFIX.length, endIdx);
+  const newlineIdx = description.indexOf('\n', endIdx);
+  const note = newlineIdx >= 0 ? description.substring(newlineIdx + 1).trim() : '';
+  return {
+    bankName: bankName || 'Manual',
+    note: note || undefined,
+  };
+}
+
+export interface BankConfig {
+  name: string;
+  color: string;
+  textColor: string;
+}
+
+export const BANK_CONFIGS: BankConfig[] = [
+  { name: 'Nubank', color: '#820AD1', textColor: '#ffffff' },
+  { name: 'PicPay', color: '#11C76F', textColor: '#ffffff' },
+  { name: 'Banco Inter', color: '#FF7A00', textColor: '#ffffff' },
+  { name: 'Itaú', color: '#EC7000', textColor: '#ffffff' },
+  { name: 'Bradesco', color: '#CC0000', textColor: '#ffffff' },
+  { name: 'Santander', color: '#EA1D2C', textColor: '#ffffff' },
+  { name: 'C6 Bank', color: '#242424', textColor: '#ffffff' },
+  { name: 'Caixa', color: '#0066B3', textColor: '#ffffff' },
+  { name: 'Banco do Brasil', color: '#F8D117', textColor: '#003882' },
+  { name: 'Dinheiro', color: '#10B981', textColor: '#ffffff' },
+];
+
+export function getBankColor(bankName?: string): { color: string; textColor: string } {
+  if (!bankName) return { color: '#A855F7', textColor: '#ffffff' };
+  const found = BANK_CONFIGS.find((b) => b.name.toLowerCase() === bankName.toLowerCase());
+  return found ? { color: found.color, textColor: found.textColor } : { color: '#A855F7', textColor: '#ffffff' };
+}
+
+export interface CategoryMetaItem {
+  id: CategoryId;
+  name: string;
+  color: string;
+  defaultLimit: number;
+}
+
+export const CATEGORIES_META: CategoryMetaItem[] = [
+  { id: 'food', name: 'Alimentação', color: '#F59E0B', defaultLimit: 800 },
+  { id: 'transport', name: 'Transporte', color: '#38BDF8', defaultLimit: 300 },
+  { id: 'entertainment', name: 'Lazer', color: '#A855F7', defaultLimit: 250 },
+  { id: 'bills', name: 'Contas Fixas', color: '#F43F5E', defaultLimit: 1200 },
+  { id: 'shopping', name: 'Compras', color: '#EAB308', defaultLimit: 600 },
+  { id: 'salary', name: 'Salário/Renda', color: '#A3E635', defaultLimit: 0 },
+  { id: 'others', name: 'Outros', color: '#94A3B8', defaultLimit: 400 },
+];
+
+export const CATEGORY_MAP: Record<CategoryId, CategoryMetaItem> = CATEGORIES_META.reduce(
+  (acc, item) => {
+    acc[item.id] = item;
+    return acc;
+  },
+  {} as Record<CategoryId, CategoryMetaItem>,
+);
+
+export const VALID_CATEGORY_IDS: CategoryId[] = [
+  'food',
+  'transport',
+  'entertainment',
+  'bills',
+  'shopping',
+  'salary',
+  'others',
+];
+
+export function normalizeCategoryId(value: string | undefined | null, type: 'INCOME' | 'EXPENSE'): CategoryId {
+  if (value && VALID_CATEGORY_IDS.includes(value as CategoryId)) {
+    return value as CategoryId;
+  }
+  return type === 'INCOME' ? 'salary' : 'others';
+}
+
+export const ACCOUNT_TYPES: Array<{ type: AccountType; label: string }> = [
+  { type: 'CHECKING', label: 'Conta Corrente' },
+  { type: 'CREDIT_CARD', label: 'Cartão de Crédito' },
+  { type: 'INVESTMENT', label: 'Investimentos' },
+  { type: 'CASH', label: 'Dinheiro / Carteira' },
+];
+
+export const PAYMENT_METHODS: Array<{ value: PaymentMethod; label: string }> = [
+  { value: 'PIX', label: 'Pix' },
+  { value: 'CREDIT', label: 'Crédito' },
+  { value: 'DEBIT', label: 'Débito' },
+  { value: 'TRANSFER', label: 'Transferência' },
+  { value: 'CASH', label: 'Dinheiro' },
+];
+
+export const ACCOUNT_COLORS = [
+  '#A855F7',
+  '#820AD1',
+  '#A3E635',
+  '#10B981',
+  '#38BDF8',
+  '#F59E0B',
+  '#F43F5E',
+  '#EC7000',
+];
+
+export function formatBRL(value: number): string {
+  return value.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function formatCompactNumber(value: number): string {
+  if (Math.abs(value) >= 1000) {
+    return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  }
+  return value > 0 ? value.toFixed(0) : '';
+}
+
+export function generateUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function escapeCsvField(field: string | number | undefined): string {
+  if (field === undefined || field === null) return '""';
+  const str = String(field).replace(/"/g, '""');
+  return `"${str}"`;
+}
+
+export function downloadTransactionsCsv(transactions: Transaction[], userName?: string): void {
+  let csv = '\uFEFF';
+  csv += `# Relatório Financeiro SyncPay (SmartFinance)\n`;
+  csv += `# Titular: ${userName || 'Usuário SyncPay'}\n`;
+  csv += `# Gerado em: ${new Date().toLocaleString('pt-BR')}\n`;
+  csv += `# Total de registros: ${transactions.length}\n\n`;
+
+  const headers = [
+    'Data',
+    'Hora',
+    'Descrição / Estabelecimento',
+    'Categoria',
+    'Instituição / Banco',
+    'Método',
+    'Tipo',
+    'Valor (R$)',
+    'Observações',
+  ];
+  csv += headers.join(';') + '\n';
+
+  const sorted = [...transactions].sort((a, b) => b.timestamp - a.timestamp);
+  for (const t of sorted) {
+    const d = new Date(t.timestamp);
+    const dateStr = d.toLocaleDateString('pt-BR');
+    const timeStr = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const categoryLabel = CATEGORY_MAP[t.category]?.name || 'Outros';
+    const typeLabel = t.type === 'INCOME' ? 'Receita (+)' : 'Despesa (-)';
+    const formattedAmount = t.amount.toFixed(2).replace('.', ',');
+
+    csv +=
+      [
+        escapeCsvField(dateStr),
+        escapeCsvField(timeStr),
+        escapeCsvField(t.title),
+        escapeCsvField(categoryLabel),
+        escapeCsvField(t.bankName),
+        escapeCsvField(t.paymentMethod),
+        escapeCsvField(typeLabel),
+        escapeCsvField(formattedAmount),
+        escapeCsvField(t.note || ''),
+      ].join(';') + '\n';
+  }
+
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `syncpay-extrato-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}

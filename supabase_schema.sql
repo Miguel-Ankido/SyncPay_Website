@@ -1,0 +1,223 @@
+-- ============================================================================
+-- SyncPay / SmartFinance — Schema de Referência & Row Level Security (Supabase)
+-- Idempotente: seguro para executar mesmo se algumas tabelas já existirem.
+-- ============================================================================
+
+-- 1. Lista de espera iOS (Landing Page)
+create table if not exists public.waitlist (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  created_at timestamptz not null default timezone('utc', now())
+);
+
+alter table public.waitlist enable row level security;
+
+drop policy if exists "waitlist_public_insert" on public.waitlist;
+create policy "waitlist_public_insert"
+  on public.waitlist for insert
+  to anon, authenticated
+  with check (true);
+
+-- 2. Perfis de utilizadores (Auth + Renda Mensal Opcional)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  role text not null default 'user' check (role in ('user', 'admin')),
+  name text,
+  avatar_url text,
+  monthly_income numeric(12, 2),
+  created_at timestamptz not null default timezone('utc', now()),
+  updated_at timestamptz not null default timezone('utc', now())
+);
+
+alter table public.profiles add column if not exists name text;
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists monthly_income numeric(12, 2);
+alter table public.profiles add column if not exists updated_at timestamptz not null default timezone('utc', now());
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (id, role, name, monthly_income)
+  values (
+    new.id,
+    'user',
+    coalesce(new.raw_user_meta_data->>'display_name', new.raw_user_meta_data->>'name'),
+    nullif(new.raw_user_meta_data->>'monthly_income', '')::numeric
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+alter table public.profiles enable row level security;
+
+drop policy if exists "profiles_select_own" on public.profiles;
+create policy "profiles_select_own"
+  on public.profiles for select
+  to authenticated
+  using (auth.uid() = id);
+
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  to authenticated
+  with check (auth.uid() = id);
+
+drop policy if exists "profiles_update_own" on public.profiles;
+create policy "profiles_update_own"
+  on public.profiles for update
+  to authenticated
+  using (auth.uid() = id)
+  with check (auth.uid() = id);
+
+-- 3. Contas / Carteiras Financeiras
+create table if not exists public.accounts (
+  id uuid primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null,
+  type text not null check (type in ('CHECKING', 'CREDIT_CARD', 'INVESTMENT', 'CASH')),
+  color text,
+  icon text,
+  initial_balance numeric(14, 2) not null default 0,
+  is_active boolean not null default true,
+  updated_at timestamptz not null default timezone('utc', now()),
+  is_deleted boolean not null default false
+);
+
+create index if not exists idx_accounts_user_id on public.accounts(user_id);
+
+alter table public.accounts enable row level security;
+
+drop policy if exists "accounts_select_own" on public.accounts;
+create policy "accounts_select_own"
+  on public.accounts for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "accounts_insert_own" on public.accounts;
+create policy "accounts_insert_own"
+  on public.accounts for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "accounts_update_own" on public.accounts;
+create policy "accounts_update_own"
+  on public.accounts for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "accounts_delete_own" on public.accounts;
+create policy "accounts_delete_own"
+  on public.accounts for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 4. Transações (Receitas & Despesas - Compatível com Sync Mobile Android)
+create table if not exists public.transactions (
+  id uuid primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  account_id uuid references public.accounts(id) on delete set null,
+  category_id text,
+  amount numeric(14, 2) not null check (amount >= 0),
+  type text not null check (type in ('INCOME', 'EXPENSE')),
+  payment_method text not null default 'PIX' check (payment_method in ('PIX', 'DEBIT', 'CREDIT', 'TRANSFER', 'CASH')),
+  merchant text,
+  description text,
+  date timestamptz not null default timezone('utc', now()),
+  is_business boolean not null default false,
+  updated_at timestamptz not null default timezone('utc', now()),
+  is_deleted boolean not null default false
+);
+
+create index if not exists idx_transactions_user_date on public.transactions(user_id, date desc);
+
+alter table public.transactions enable row level security;
+
+drop policy if exists "transactions_select_own" on public.transactions;
+create policy "transactions_select_own"
+  on public.transactions for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "transactions_insert_own" on public.transactions;
+create policy "transactions_insert_own"
+  on public.transactions for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "transactions_update_own" on public.transactions;
+create policy "transactions_update_own"
+  on public.transactions for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "transactions_delete_own" on public.transactions;
+create policy "transactions_delete_own"
+  on public.transactions for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 5. Orçamentos / Limites por Categoria
+create table if not exists public.budgets (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  category_id text not null,
+  limit_amount numeric(14, 2) not null default 0 check (limit_amount >= 0),
+  updated_at timestamptz not null default timezone('utc', now()),
+  primary key (user_id, category_id)
+);
+
+alter table public.budgets enable row level security;
+
+drop policy if exists "budgets_select_own" on public.budgets;
+create policy "budgets_select_own"
+  on public.budgets for select
+  to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "budgets_insert_own" on public.budgets;
+create policy "budgets_insert_own"
+  on public.budgets for insert
+  to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "budgets_update_own" on public.budgets;
+create policy "budgets_update_own"
+  on public.budgets for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "budgets_delete_own" on public.budgets;
+create policy "budgets_delete_own"
+  on public.budgets for delete
+  to authenticated
+  using (auth.uid() = user_id);
+
+-- 6. Habilita Supabase Realtime nas tabelas financeiras (opcional, ignora erro se já estiver)
+do $$
+begin
+  alter publication supabase_realtime add table public.transactions;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.accounts;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.budgets;
+exception when duplicate_object then null;
+end $$;

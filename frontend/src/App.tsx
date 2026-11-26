@@ -1,72 +1,159 @@
-import { useState, useEffect } from 'react';
-import { Navbar } from './components/Navbar';
-import { Hero } from './components/Hero';
+import { Suspense, lazy, useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+import { ApkDownloadModal } from './components/ApkDownloadModal';
+import { AuthModal } from './components/AuthModal';
 import { Features } from './components/Features';
-import { HowItWorks } from './components/HowItWorks';
-import { WaitlistModal } from './components/WaitlistModal';
 import { Footer } from './components/Footer';
+import { Hero } from './components/Hero';
+import { HowItWorks } from './components/HowItWorks';
+import { Navbar } from './components/Navbar';
+import { WaitlistModal } from './components/WaitlistModal';
+import { useAuth } from './context/authContextDef';
+import { FinanceProvider } from './context/FinanceContext';
+import {
+  FALLBACK_APK_URL,
+  RELEASES_PAGE_URL,
+  fetchLatestApkRelease,
+  type ApkReleaseInfo,
+} from './lib/apkRelease';
+
+const DashboardWorkspace = lazy(() =>
+  import('./components/dashboard/DashboardWorkspace').then((m) => ({
+    default: m.DashboardWorkspace,
+  })),
+);
 
 export function App() {
+  const { user, isLoading: authLoading } = useAuth();
+
+  const [preferLanding, setPreferLanding] = useState(false);
   const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
-  const [downloadCount, setDownloadCount] = useState(0);
+  const [authModalState, setAuthModalState] = useState<{
+    open: boolean;
+    mode: 'LOGIN' | 'REGISTER';
+    instanceKey: number;
+  }>({ open: false, mode: 'LOGIN', instanceKey: 0 });
+  const [isDownloadModalOpen, setIsDownloadModalOpen] = useState(false);
+
+  const [releaseInfo, setReleaseInfo] = useState<ApkReleaseInfo>({
+    version: 'v1.0.0',
+    apkUrl: FALLBACK_APK_URL,
+    releasePageUrl: RELEASES_PAGE_URL,
+    sizeBytes: 77908533,
+    sizeFormatted: '74,3 MB',
+    downloadCount: 0,
+    publishedAt: null,
+  });
 
   useEffect(() => {
-    // Busca contagem de downloads direto da API pública do GitHub Releases (Serverless)
-    const fetchGitHubReleaseDownloads = async () => {
-      try {
-        const res = await fetch('https://api.github.com/repos/Miguel-Ankido/SmartFinance/releases');
-        if (res.ok) {
-          const releases = await res.json();
-          let total = 0;
-          if (Array.isArray(releases)) {
-            releases.forEach((rel: { assets?: Array<{ download_count?: number }> }) => {
-              if (rel.assets && Array.isArray(rel.assets)) {
-                rel.assets.forEach((asset) => {
-                  total += asset.download_count || 0;
-                });
-              }
-            });
-          }
-          setDownloadCount(total);
-        }
-      } catch {
-        // Sem conexão ou release ainda não criada
-      }
+    let active = true;
+    fetchLatestApkRelease().then((info) => {
+      if (active) setReleaseInfo(info);
+    });
+    return () => {
+      active = false;
     };
-
-    fetchGitHubReleaseDownloads();
   }, []);
 
+  const handleOpenAuth = (mode: 'LOGIN' | 'REGISTER' = 'LOGIN') => {
+    setAuthModalState((prev) => ({
+      open: true,
+      mode,
+      instanceKey: prev.instanceKey + 1,
+    }));
+  };
+
+  const handleApkDownloadStarted = () => {
+    window.setTimeout(() => {
+      setIsDownloadModalOpen(true);
+    }, 550);
+  };
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#0c0714] flex flex-col items-center justify-center gap-4 text-slate-200">
+        <div className="w-16 h-16 rounded-2xl bg-[#250d30] border border-brandPurple/50 p-2 shadow-purple-glow">
+          <img src="/logo.png" alt="SyncPay" className="w-full h-full object-contain rounded-xl" />
+        </div>
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Loader2 className="w-4 h-4 text-neon animate-spin" />
+          <span>Iniciando SyncPay...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const showDashboard = Boolean(user) && !preferLanding;
+
   return (
-    <div className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col font-sans selection:bg-neon selection:text-slate-950">
-      {/* Barra de Navegação */}
-      <Navbar 
-        onOpenWaitlist={() => setIsWaitlistOpen(true)}
-      />
+    <>
+      {showDashboard ? (
+        <FinanceProvider>
+          <Suspense
+            fallback={
+              <div className="min-h-screen bg-[#0c0714] flex flex-col items-center justify-center gap-3 text-slate-200">
+                <Loader2 className="w-7 h-7 text-neon animate-spin" />
+                <span className="text-sm font-semibold">Carregando Painel Financeiro...</span>
+              </div>
+            }
+          >
+            <DashboardWorkspace
+              onGoToLanding={() => setPreferLanding(true)}
+              onApkDownloadStarted={handleApkDownloadStarted}
+              releaseInfo={releaseInfo}
+            />
+          </Suspense>
+        </FinanceProvider>
+      ) : (
+        <div className="min-h-screen bg-[#0c0714] text-slate-100 flex flex-col font-sans selection:bg-neon selection:text-slate-950">
+          <Navbar
+            onOpenWaitlist={() => setIsWaitlistOpen(true)}
+            onOpenAuth={handleOpenAuth}
+            onOpenDashboard={() => setPreferLanding(false)}
+            onApkDownloadStarted={handleApkDownloadStarted}
+            releaseInfo={releaseInfo}
+            user={user}
+          />
 
-      {/* Conteúdo Principal */}
-      <main className="flex-grow">
-        <Hero 
-          onOpenWaitlist={() => setIsWaitlistOpen(true)}
-          downloadCount={downloadCount}
-        />
-        
-        {/* Como Funciona */}
-        <HowItWorks />
+          <main className="flex-grow">
+            <Hero
+              onOpenWaitlist={() => setIsWaitlistOpen(true)}
+              onOpenAuth={handleOpenAuth}
+              onOpenDashboard={() => setPreferLanding(false)}
+              onApkDownloadStarted={handleApkDownloadStarted}
+              onOpenDownloadHelp={() => setIsDownloadModalOpen(true)}
+              releaseInfo={releaseInfo}
+              user={user}
+            />
 
-        {/* Recursos Principais & Segurança */}
-        <Features />
-      </main>
+            <HowItWorks />
+            <Features />
+          </main>
 
-      {/* Rodapé */}
-      <Footer />
+          <Footer />
+        </div>
+      )}
 
-      {/* Modal de Lista de Espera do iOS */}
       <WaitlistModal
         isOpen={isWaitlistOpen}
         onClose={() => setIsWaitlistOpen(false)}
       />
-    </div>
+
+      {authModalState.open && (
+        <AuthModal
+          key={authModalState.instanceKey}
+          initialMode={authModalState.mode}
+          onClose={() => setAuthModalState((prev) => ({ ...prev, open: false }))}
+          onAuthenticated={() => setPreferLanding(false)}
+        />
+      )}
+
+      <ApkDownloadModal
+        isOpen={isDownloadModalOpen}
+        onClose={() => setIsDownloadModalOpen(false)}
+        releaseInfo={releaseInfo}
+      />
+    </>
   );
 }
 

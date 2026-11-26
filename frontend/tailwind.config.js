@@ -7,11 +7,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        background: '#0F172A',
+        background: '#0c0714',
         surface: {
-          light: '#1E293B',
-          DEFAULT: '#141E33',
-          dark: '#0A0F1D',
+          light: '#221332',
+          DEFAULT: '#160c22',
+          dark: '#09050f',
+        },
+        deepPurple: {
+          DEFAULT: '#250d30',
+          light: '#371547',
+          dark: '#190822',
+          border: '#4b1f61',
         },
         neon: {
           DEFAULT: '#A3E635',
@@ -22,7 +28,7 @@ export default {
           DEFAULT: '#A855F7',
           dark: '#7E22CE',
           light: '#C084FC',
-          glow: 'rgba(168, 85, 247, 0.25)',
+          glow: 'rgba(168, 85, 247, 0.28)',
         },
       },
       fontFamily: {
@@ -30,7 +36,8 @@ export default {
       },
       boxShadow: {
         'neon': '0 0 25px rgba(163, 230, 53, 0.35)',
-        'purple-glow': '0 0 35px rgba(168, 85, 247, 0.3)',
+        'purple-glow': '0 0 35px rgba(168, 85, 247, 0.32)',
+        'deep-purple': '0 10px 40px -10px rgba(37, 13, 48, 0.9)',
       },
     },
   },
