@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
-import { formatBRL } from '../../lib/financeUtils';
+import { evaluateBudgetExtrapolation, formatBRL } from '../../lib/financeUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { CategoryBudget } from '../../types/finance';
@@ -27,13 +27,21 @@ const EditBudgetModalContent: React.FC<{
   const normalized = limitStr.replace(/\./g, '').replace(',', '.').replace(/[^0-9.]/g, '');
   const parsedLimit = Math.max(0, parseFloat(normalized) || 0);
   const remaining = Math.max(0, parsedLimit - category.spent);
-  const isOverBudget = parsedLimit > 0 && category.spent > parsedLimit;
 
   const otherCategoriesTotal = categories
     .filter((c) => c.id !== category.id && c.id !== 'salary')
     .reduce((sum, c) => sum + c.budgetLimit, 0);
   const newTotalLimit = otherCategoriesTotal + parsedLimit;
-  const exceedsIncome = userIncome > 0 && newTotalLimit > userIncome;
+
+  const extrapolation = evaluateBudgetExtrapolation(
+    category.spent,
+    parsedLimit,
+    newTotalLimit,
+    userIncome,
+  );
+  const isOverBudget = extrapolation.isSpentExtrapolated;
+  const exceedsIncome =
+    extrapolation.isSingleLimitOverIncome || extrapolation.isTotalBudgetOverIncome;
 
   const handleAddQuick = (increment: number) => {
     const next = parsedLimit + increment;
@@ -43,13 +51,6 @@ const EditBudgetModalContent: React.FC<{
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
-
-    if (exceedsIncome) {
-      setErrorMsg(
-        `A soma de todos os limites (${formatBRL(newTotalLimit)}) ultrapassa sua renda cadastrada de ${formatBRL(userIncome)}. Reduza este valor ou ajuste sua renda no Perfil.`,
-      );
-      return;
-    }
 
     setSaving(true);
     const res = await updateCategoryBudget(category.id, parsedLimit);
@@ -161,12 +162,25 @@ const EditBudgetModalContent: React.FC<{
           </div>
 
           {exceedsIncome && (
-            <div className="p-3.5 rounded-2xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+            <div className="p-3.5 rounded-2xl bg-amber-950/60 border border-amber-500/50 text-amber-100 text-xs flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-300 flex-shrink-0 mt-0.5" />
               <div>
-                <strong className="block font-bold text-rose-300">Limite excede renda mensal</strong>
-                Com este valor, o orçamento somado será {formatBRL(newTotalLimit)}, ultrapassando sua renda de{' '}
-                {formatBRL(userIncome)}.
+                <strong className="block font-bold text-amber-300">
+                  Limite extrapolado na meta
+                </strong>
+                {extrapolation.isSingleLimitOverIncome ? (
+                  <>
+                    Este valor ultrapassa sua renda mensal ({formatBRL(userIncome)}) em{' '}
+                    <strong>{formatBRL(extrapolation.singleIncomeExcessAmount)}</strong>.{' '}
+                  </>
+                ) : (
+                  <>
+                    Com este valor, a soma das metas será <strong>{formatBRL(newTotalLimit)}</strong>,
+                    ultrapassando sua renda de {formatBRL(userIncome)} em{' '}
+                    <strong>{formatBRL(extrapolation.totalIncomeExcessAmount)}</strong>.{' '}
+                  </>
+                )}
+                Você pode salvar mesmo assim — um alerta ficará visível na meta.
               </div>
             </div>
           )}
@@ -180,24 +194,32 @@ const EditBudgetModalContent: React.FC<{
           <div
             className={`p-3 rounded-xl text-xs font-semibold border ${
               isOverBudget
-                ? 'bg-amber-950/40 border-amber-500/40 text-amber-200'
+                ? 'bg-rose-950/45 border-rose-500/45 text-rose-200'
                 : 'bg-emerald-950/35 border-emerald-500/30 text-emerald-200'
             }`}
           >
             {parsedLimit === 0
               ? 'Esta categoria ficará sem limite definido.'
               : isOverBudget
-                ? `Atenção: os gastos deste mês já ultrapassam este teto em ${formatBRL(category.spent - parsedLimit)}.`
+                ? `⚠️ Limite extrapolado pelos gastos: as despesas atuais ultrapassam este teto em ${formatBRL(category.spent - parsedLimit)}.`
                 : `Margem disponível após ajuste: ${formatBRL(remaining)}.`}
           </div>
 
           <button
             type="submit"
             disabled={saving}
-            className="w-full py-3.5 rounded-xl bg-neon hover:bg-neon-hover disabled:opacity-50 text-slate-950 font-black text-sm shadow-neon flex items-center justify-center gap-2 transition"
+            className={`w-full py-3.5 rounded-xl font-black text-sm flex items-center justify-center gap-2 transition ${
+              exceedsIncome || isOverBudget
+                ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                : 'bg-neon hover:bg-neon-hover text-slate-950 shadow-neon'
+            } disabled:opacity-50`}
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>Confirmar Novo Limite</span>
+            <span>
+              {exceedsIncome || isOverBudget
+                ? 'Salvar com Limite Extrapolado'
+                : 'Confirmar Novo Limite'}
+            </span>
           </button>
         </form>
       </div>

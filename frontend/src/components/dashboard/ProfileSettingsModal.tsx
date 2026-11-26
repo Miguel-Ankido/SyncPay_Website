@@ -1,7 +1,17 @@
-import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, Sparkles, User, Wallet, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  AlertCircle,
+  Camera,
+  CheckCircle2,
+  Link2,
+  Loader2,
+  Sparkles,
+  User,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../../context/authContextDef';
-import { formatBRL } from '../../lib/financeUtils';
+import { formatBRL, isImageAvatarUri } from '../../lib/financeUtils';
 import type { AuthUserProfile } from '../../types/auth';
 
 interface ProfileSettingsModalProps {
@@ -10,23 +20,88 @@ interface ProfileSettingsModalProps {
 }
 
 const AVATAR_PRESETS = ['💼', '🚀', '💎', '👑', '⚡', '🛡️', '🎯', '🦁', '🔥', '💰', '🤖', '🌟'];
+const MAX_AVATAR_SIDE_PX = 256;
+
+async function resizeImageFileToDataUri(file: File): Promise<string> {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Arquivo de imagem inválido.'));
+      el.src = objectUrl;
+    });
+
+    const maxSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height, 1);
+    const scale = maxSide > MAX_AVATAR_SIDE_PX ? MAX_AVATAR_SIDE_PX / maxSide : 1;
+    const width = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Não foi possível processar a imagem no navegador.');
+    }
+
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/jpeg', 0.76);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 const ProfileSettingsModalContent: React.FC<{
   user: AuthUserProfile;
   onClose: () => void;
 }> = ({ user, onClose }) => {
   const { updateProfile } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const initialAvatar = user.avatarUrl || '';
+  const initialIsHttp =
+    initialAvatar.startsWith('http://') || initialAvatar.startsWith('https://');
 
   const [name, setName] = useState(user.name);
-  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl || '');
+  const [avatarUrl, setAvatarUrl] = useState(initialAvatar);
+  const [customUrlInput, setCustomUrlInput] = useState(initialIsHttp ? initialAvatar : '');
+  const [showUrlInput, setShowUrlInput] = useState(initialIsHttp);
   const [monthlyIncomeStr, setMonthlyIncomeStr] = useState(
     user.monthlyIncome && user.monthlyIncome > 0
       ? user.monthlyIncome.toFixed(2).replace('.', ',')
       : '',
   );
+  const [processingPhoto, setProcessingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      setProcessingPhoto(true);
+      const dataUri = await resizeImageFileToDataUri(file);
+      setAvatarUrl(dataUri);
+      setCustomUrlInput('');
+      setShowUrlInput(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao processar foto.');
+    } finally {
+      setProcessingPhoto(false);
+    }
+  };
+
+  const handleApplyUrl = (val: string) => {
+    setCustomUrlInput(val);
+    setAvatarUrl(val.trim());
+    setErrorMsg('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,11 +127,13 @@ const ProfileSettingsModalContent: React.FC<{
       return;
     }
 
-    setSuccessMsg('Perfil atualizado e sincronizado com sucesso!');
+    setSuccessMsg('Perfil e foto atualizados na Home e no App!');
     window.setTimeout(() => {
       onClose();
     }, 900);
   };
+
+  const hasImageAvatar = isImageAvatarUri(avatarUrl);
 
   return (
     <div
@@ -99,25 +176,75 @@ const ProfileSettingsModalContent: React.FC<{
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-black/40 border border-white/10">
-            <div className="w-14 h-14 rounded-2xl bg-[#250d30] border border-brandPurple/50 flex items-center justify-center text-2xl font-black text-neon overflow-hidden flex-shrink-0">
-              {avatarUrl.startsWith('http') ? (
-                <img src={avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
-              ) : avatarUrl ? (
-                <span>{avatarUrl}</span>
-              ) : (
-                <span>{name.trim().charAt(0).toUpperCase() || 'U'}</span>
-              )}
+          <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-3">
+            <div className="flex items-center gap-4">
+              <div className="w-16 h-16 rounded-2xl bg-[#250d30] border border-brandPurple/50 flex items-center justify-center text-2xl font-black text-neon overflow-hidden flex-shrink-0">
+                {hasImageAvatar ? (
+                  <img
+                    src={avatarUrl}
+                    alt="Avatar"
+                    className="w-full h-full object-cover"
+                    onError={() => setErrorMsg('Não foi possível carregar a imagem selecionada.')}
+                  />
+                ) : avatarUrl ? (
+                  <span>{avatarUrl}</span>
+                ) : (
+                  <span>{name.trim().charAt(0).toUpperCase() || 'U'}</span>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-black text-white truncate">{name.trim() || user.name}</p>
+                <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                {user.monthlyIncome ? (
+                  <span className="inline-block mt-1 text-[11px] font-bold text-neon">
+                    Renda atual: {formatBRL(user.monthlyIncome)}
+                  </span>
+                ) : null}
+              </div>
             </div>
-            <div className="min-w-0">
-              <p className="text-sm font-black text-white truncate">{name.trim() || user.name}</p>
-              <p className="text-xs text-slate-400 truncate">{user.email}</p>
-              {user.monthlyIncome ? (
-                <span className="inline-block mt-1 text-[11px] font-bold text-neon">
-                  Renda atual: {formatBRL(user.monthlyIncome)}
-                </span>
-              ) : null}
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handlePhotoFileChange(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={processingPhoto}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#250d30] hover:bg-[#371547] border border-brandPurple/50 text-xs font-bold text-neon transition"
+              >
+                {processingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Camera className="w-3.5 h-3.5" />
+                )}
+                <span>Escolher Foto</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowUrlInput((prev) => !prev)}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 transition"
+              >
+                <Link2 className="w-3.5 h-3.5 text-brandPurple-light" />
+                <span>Link HTTPS</span>
+              </button>
             </div>
+
+            {showUrlInput && (
+              <div>
+                <input
+                  type="url"
+                  placeholder="https://exemplo.com/minha-foto.png"
+                  value={customUrlInput}
+                  onChange={(e) => handleApplyUrl(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-white text-xs placeholder-slate-500 focus:outline-none focus:border-neon transition"
+                />
+              </div>
+            )}
           </div>
 
           <div>
@@ -153,7 +280,7 @@ const ProfileSettingsModalContent: React.FC<{
             </div>
             <p className="mt-1.5 text-[11px] text-slate-400 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-neon flex-shrink-0" />
-              Usado nos alertas de gastos e no teto máximo do orçamento.
+              Alerta quando suas despesas ou metas ultrapassarem seus ganhos.
             </p>
           </div>
 
@@ -164,7 +291,11 @@ const ProfileSettingsModalContent: React.FC<{
               </label>
               <button
                 type="button"
-                onClick={() => setAvatarUrl('')}
+                onClick={() => {
+                  setAvatarUrl('');
+                  setCustomUrlInput('');
+                  setShowUrlInput(false);
+                }}
                 className="text-[11px] font-semibold text-brandPurple-light hover:text-neon"
               >
                 Usar inicial
@@ -175,7 +306,11 @@ const ProfileSettingsModalContent: React.FC<{
                 <button
                   key={emoji}
                   type="button"
-                  onClick={() => setAvatarUrl(emoji)}
+                  onClick={() => {
+                    setAvatarUrl(emoji);
+                    setCustomUrlInput('');
+                    setShowUrlInput(false);
+                  }}
                   className={`py-2 rounded-xl text-lg border transition ${
                     avatarUrl === emoji
                       ? 'bg-[#250d30] border-neon scale-105'
@@ -190,7 +325,7 @@ const ProfileSettingsModalContent: React.FC<{
 
           <button
             type="submit"
-            disabled={saving}
+            disabled={saving || processingPhoto}
             className="w-full py-3.5 rounded-xl bg-neon hover:bg-neon-hover disabled:opacity-50 text-slate-950 font-black text-sm shadow-neon flex items-center justify-center gap-2 transition"
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}
@@ -208,5 +343,11 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
 }) => {
   const { user } = useAuth();
   if (!isOpen || !user) return null;
-  return <ProfileSettingsModalContent key={user.id} user={user} onClose={onClose} />;
+  return (
+    <ProfileSettingsModalContent
+      key={`${user.id}-${user.avatarUrl || ''}`}
+      user={user}
+      onClose={onClose}
+    />
+  );
 };

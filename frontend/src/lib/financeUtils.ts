@@ -209,3 +209,70 @@ export function downloadTransactionsCsv(transactions: Transaction[], userName?: 
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export interface BudgetExtrapolationEvaluation {
+  hasLimit: boolean;
+  isSpentExtrapolated: boolean;
+  spentExcessAmount: number;
+  isSingleLimitOverIncome: boolean;
+  singleIncomeExcessAmount: number;
+  isTotalBudgetOverIncome: boolean;
+  totalIncomeExcessAmount: number;
+  isAnyExtrapolated: boolean;
+}
+
+/**
+ * Verifica se o avatar salvo é uma URI de imagem (URL externa ou Data URI) em vez de emoji/inicial.
+ */
+export function isImageAvatarUri(value?: string | null): boolean {
+  if (!value) return false;
+  const trimmed = value.trim().toLowerCase();
+  return (
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('file://') ||
+    trimmed.startsWith('content://')
+  );
+}
+
+/**
+ * Avalia todas as condições de extrapolação de limite para uma categoria de orçamento
+ * (gasto acima do teto, teto da meta acima da renda ou soma das metas acima da renda).
+ */
+export function evaluateBudgetExtrapolation(
+  spent: number,
+  budgetLimit: number,
+  totalBudgetLimit: number,
+  monthlyIncome: number,
+): BudgetExtrapolationEvaluation {
+  const hasLimit = budgetLimit > 0;
+  const isSpentExtrapolated = hasLimit && spent > budgetLimit;
+  const spentExcessAmount = isSpentExtrapolated ? spent - budgetLimit : 0;
+
+  const isSingleLimitOverIncome = hasLimit && monthlyIncome > 0 && budgetLimit > monthlyIncome;
+  const singleIncomeExcessAmount = isSingleLimitOverIncome ? budgetLimit - monthlyIncome : 0;
+
+  const isTotalBudgetOverIncome =
+    hasLimit && monthlyIncome > 0 && totalBudgetLimit > monthlyIncome;
+  const totalIncomeExcessAmount = isTotalBudgetOverIncome ? totalBudgetLimit - monthlyIncome : 0;
+
+  return {
+    hasLimit,
+    isSpentExtrapolated,
+    spentExcessAmount,
+    isSingleLimitOverIncome,
+    singleIncomeExcessAmount,
+    isTotalBudgetOverIncome,
+    totalIncomeExcessAmount,
+    isAnyExtrapolated:
+      isSpentExtrapolated || isSingleLimitOverIncome || isTotalBudgetOverIncome,
+  };
+}
+
+/**
+ * Normaliza um código numérico OTP digitado ou colado pelo utilizador.
+ */
+export function normalizeOtpCode(raw: string): string {
+  return raw.replace(/\s+/g, '').replace(/[^0-9]/g, '').trim();
+}

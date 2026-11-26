@@ -24,7 +24,7 @@ const DashboardWorkspace = lazy(() =>
 );
 
 export function App() {
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, isPasswordRecovery, cancelPasswordRecovery } = useAuth();
 
   const [preferLanding, setPreferLanding] = useState(false);
   const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
@@ -83,7 +83,8 @@ export function App() {
     );
   }
 
-  const showDashboard = Boolean(user) && !preferLanding;
+  const showDashboard = Boolean(user) && !preferLanding && !isPasswordRecovery;
+  const isAuthModalVisible = authModalState.open || isPasswordRecovery;
 
   return (
     <>
@@ -139,11 +140,17 @@ export function App() {
         onClose={() => setIsWaitlistOpen(false)}
       />
 
-      {authModalState.open && (
+      {isAuthModalVisible && (
         <AuthModal
           key={authModalState.instanceKey}
-          initialMode={authModalState.mode}
-          onClose={() => setAuthModalState((prev) => ({ ...prev, open: false }))}
+          initialMode={isPasswordRecovery ? 'RESET' : authModalState.mode}
+          initialResetStep={
+            !authModalState.open && isPasswordRecovery ? 'NEW_PASSWORD' : 'REQUEST_EMAIL'
+          }
+          onClose={() => {
+            void cancelPasswordRecovery();
+            setAuthModalState((prev) => ({ ...prev, open: false }));
+          }}
           onAuthenticated={() => setPreferLanding(false)}
         />
       )}

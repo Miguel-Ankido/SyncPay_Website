@@ -10,6 +10,7 @@ export interface AuthResult {
 export interface AuthContextData {
   user: AuthUserProfile | null;
   isLoading: boolean;
+  isPasswordRecovery: boolean;
   login: (email: string, password: string) => Promise<AuthResult>;
   register: (
     name: string,
@@ -23,6 +24,9 @@ export interface AuthContextData {
     monthlyIncome?: number | null;
   }) => Promise<AuthResult>;
   sendPasswordReset: (email: string) => Promise<AuthResult>;
+  verifyPasswordResetCode: (email: string, code: string) => Promise<AuthResult>;
+  completePasswordReset: (newPassword: string) => Promise<AuthResult>;
+  cancelPasswordRecovery: () => Promise<void>;
   logout: () => Promise<void>;
 }
 

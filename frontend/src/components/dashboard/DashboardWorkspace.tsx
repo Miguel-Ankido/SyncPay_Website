@@ -15,7 +15,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { ApkReleaseInfo } from '../../lib/apkRelease';
-import { formatBRL } from '../../lib/financeUtils';
+import { formatBRL, isImageAvatarUri } from '../../lib/financeUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { Account, Transaction } from '../../types/finance';
@@ -164,8 +164,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-xl bg-[#250d30]/90 hover:bg-[#371547] border border-brandPurple/45 transition"
             >
               <div className="w-7 h-7 rounded-lg bg-black/40 border border-white/10 flex items-center justify-center text-xs font-black text-neon overflow-hidden">
-                {user?.avatarUrl?.startsWith('http') ? (
-                  <img src={user.avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
+                {isImageAvatarUri(user?.avatarUrl) ? (
+                  <img src={user?.avatarUrl} alt="Avatar" className="w-full h-full object-cover" />
                 ) : (
                   <span>{user?.avatarUrl || userInitial}</span>
                 )}
@@ -193,11 +193,27 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         {/* Sidebar Desktop */}
         <aside className="hidden lg:flex lg:w-64 flex-col gap-5 flex-shrink-0">
           <div className="p-5 rounded-3xl bg-gradient-to-b from-[#250d30] to-[#13071d] border border-brandPurple/40 shadow-deep-purple">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-brandPurple-light">
-              Conta Conectada
-            </p>
-            <p className="text-base font-black text-white truncate mt-1">{user?.name}</p>
-            <p className="text-xs text-slate-400 truncate">{user?.email}</p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setProfileModalOpen(true)}
+                title="Editar foto e perfil"
+                className="w-11 h-11 rounded-2xl bg-black/40 border border-brandPurple/50 flex items-center justify-center text-lg font-black text-neon overflow-hidden flex-shrink-0 hover:border-neon transition"
+              >
+                {isImageAvatarUri(user?.avatarUrl) ? (
+                  <img src={user?.avatarUrl} alt="Foto do usuário" className="w-full h-full object-cover" />
+                ) : (
+                  <span>{user?.avatarUrl || userInitial}</span>
+                )}
+              </button>
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-brandPurple-light">
+                  Conta Conectada
+                </p>
+                <p className="text-sm font-black text-white truncate mt-0.5">{user?.name}</p>
+                <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
+              </div>
+            </div>
             {user?.monthlyIncome ? (
               <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
                 <span className="text-slate-400">Renda Mensal</span>
@@ -279,6 +295,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                   onNewTransaction={openNewTransaction}
                   onEditTransaction={openEditTransaction}
                   onNavigateTab={setActiveTab}
+                  onOpenProfile={() => setProfileModalOpen(true)}
                 />
               )}
               {activeTab === 'transactions' && (

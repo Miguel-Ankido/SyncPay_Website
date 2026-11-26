@@ -1,8 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session, User as SupabaseAuthUser } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { normalizeOtpCode } from '../lib/financeUtils';
 import type { AuthUserProfile, UserRole } from '../types/auth';
 import { AuthContext, type AuthResult } from './authContextDef';
+
+const MAX_METADATA_AVATAR_LEN = 512;
 
 function translateAuthError(message: string): string {
   const lower = message.toLowerCase();
@@ -18,7 +21,22 @@ function translateAuthError(message: string): string {
   if (lower.includes('password should be at least')) {
     return 'A senha deve possuir pelo menos 6 caracteres.';
   }
-  if (lower.includes('rate limit') || lower.includes('too many requests')) {
+  if (lower.includes('new password should be different')) {
+    return 'A nova senha deve ser diferente da senha anterior.';
+  }
+  if (
+    lower.includes('token has expired') ||
+    lower.includes('otp_expired') ||
+    lower.includes('invalid otp') ||
+    lower.includes('token is invalid')
+  ) {
+    return 'Código inválido ou expirado. Confira os números do e-mail ou solicite um novo.';
+  }
+  if (
+    lower.includes('only request this after') ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests')
+  ) {
     return 'Muitas tentativas em sequência. Aguarde alguns segundos e tente novamente.';
   }
   if (lower.includes('invalid email')) {
@@ -32,9 +50,11 @@ function normalizeRole(role: unknown): UserRole {
 }
 
 async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
+  found: boolean;
   role: UserRole;
   name?: string;
   avatarUrl?: string;
+  hasAvatarField?: boolean;
   monthlyIncome?: number;
 }> {
   try {
@@ -46,9 +66,11 @@ async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
 
     if (!error && data) {
       return {
+        found: true,
         role: normalizeRole(data.role),
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined,
         avatarUrl: typeof data.avatar_url === 'string' && data.avatar_url.trim() ? data.avatar_url.trim() : undefined,
+        hasAvatarField: data.avatar_url !== undefined,
         monthlyIncome:
           data.monthly_income !== null && data.monthly_income !== undefined && Number(data.monthly_income) > 0
             ? Number(data.monthly_income)
@@ -63,9 +85,9 @@ async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
       .eq('id', authUser.id)
       .maybeSingle();
 
-    return { role: normalizeRole(minData?.role) };
+    return { found: false, role: normalizeRole(minData?.role) };
   } catch {
-    return { role: 'user' };
+    return { found: false, role: 'user' };
   }
 }
 
@@ -89,13 +111,17 @@ async function buildAppUser(authUser: SupabaseAuthUser): Promise<AuthUserProfile
       ? authUser.user_metadata.avatar_url.trim()
       : undefined;
 
+  const resolvedAvatar = profile.found
+    ? profile.avatarUrl ?? (profile.hasAvatarField ? undefined : metadataAvatar)
+    : metadataAvatar;
+
   return {
     id: authUser.id,
     name: profile.name || fallbackName,
     email: authUser.email ?? '',
     createdAt: authUser.created_at ? new Date(authUser.created_at).getTime() : Date.now(),
     role: profile.role,
-    avatarUrl: profile.avatarUrl ?? metadataAvatar,
+    avatarUrl: resolvedAvatar,
     monthlyIncome: profile.monthlyIncome ?? metadataIncome,
   };
 }
@@ -103,6 +129,8 @@ async function buildAppUser(authUser: SupabaseAuthUser): Promise<AuthUserProfile
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUserProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const isPasswordRecoveryRef = useRef(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -133,7 +161,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     initSession();
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        isPasswordRecoveryRef.current = true;
+        if (isMounted) {
+          setIsPasswordRecovery(true);
+        }
+      }
       applySession(session).catch((err) => {
         console.error('Erro ao atualizar sessão:', err);
       });
@@ -159,6 +193,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
 
+      isPasswordRecoveryRef.current = false;
+      setIsPasswordRecovery(false);
       const appUser = await buildAppUser(data.user);
       setUser(appUser);
       return { success: true };
@@ -260,13 +296,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             : user.monthlyIncome;
 
       const nextAvatar = data.avatarUrl !== undefined ? data.avatarUrl.trim() || undefined : user.avatarUrl;
+      const metadataAvatar =
+        nextAvatar && nextAvatar.length <= MAX_METADATA_AVATAR_LEN ? nextAvatar : null;
 
       try {
         const { error: authError } = await supabase.auth.updateUser({
           data: {
             name: trimmedName,
             display_name: trimmedName,
-            avatar_url: nextAvatar ?? null,
+            avatar_url: metadataAvatar,
             monthly_income: nextIncome ?? null,
           },
         });
@@ -275,7 +313,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return { success: false, error: translateAuthError(authError.message) };
         }
 
-        // Persiste também na tabela profiles se disponível
+        // Persiste também na tabela profiles (incluindo fotos base64 otimizadas)
         await supabase
           .from('profiles')
           .upsert(
@@ -309,8 +347,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const sendPasswordReset = useCallback(async (email: string): Promise<AuthResult> => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'Informe um e-mail cadastrado válido.' };
+    }
     try {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
         redirectTo: window.location.origin,
       });
       if (error) {
@@ -325,8 +367,88 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const verifyPasswordResetCode = useCallback(
+    async (email: string, code: string): Promise<AuthResult> => {
+      const cleanEmail = email.trim().toLowerCase();
+      const cleanCode = normalizeOtpCode(code);
+
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return { success: false, error: 'Informe um endereço de e-mail válido.' };
+      }
+      if (cleanCode.length < 6) {
+        return { success: false, error: 'Digite o código numérico completo recebido por e-mail.' };
+      }
+
+      isPasswordRecoveryRef.current = true;
+      setIsPasswordRecovery(true);
+
+      try {
+        const { data, error } = await supabase.auth.verifyOtp({
+          email: cleanEmail,
+          token: cleanCode,
+          type: 'recovery',
+        });
+
+        if (error || !data.session) {
+          isPasswordRecoveryRef.current = false;
+          setIsPasswordRecovery(false);
+          return {
+            success: false,
+            error: translateAuthError(error?.message || 'Código inválido ou expirado.'),
+          };
+        }
+
+        return { success: true };
+      } catch (err) {
+        isPasswordRecoveryRef.current = false;
+        setIsPasswordRecovery(false);
+        return {
+          success: false,
+          error: err instanceof Error ? err.message : 'Falha ao validar código.',
+        };
+      }
+    },
+    [],
+  );
+
+  const completePasswordReset = useCallback(async (newPassword: string): Promise<AuthResult> => {
+    if (newPassword.length < 6) {
+      return { success: false, error: 'A nova senha deve possuir no mínimo 6 caracteres.' };
+    }
+
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return { success: false, error: translateAuthError(error.message) };
+      }
+
+      await supabase.auth.signOut().catch(() => undefined);
+      isPasswordRecoveryRef.current = false;
+      setIsPasswordRecovery(false);
+      setUser(null);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Erro ao redefinir senha.',
+      };
+    }
+  }, []);
+
+  const cancelPasswordRecovery = useCallback(async () => {
+    const wasRecovering = isPasswordRecoveryRef.current;
+    isPasswordRecoveryRef.current = false;
+    setIsPasswordRecovery(false);
+    if (wasRecovering) {
+      await supabase.auth.signOut().catch(() => undefined);
+      setUser(null);
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     try {
+      isPasswordRecoveryRef.current = false;
+      setIsPasswordRecovery(false);
       await supabase.auth.signOut();
     } finally {
       setUser(null);
@@ -338,10 +460,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         isLoading,
+        isPasswordRecovery,
         login,
         register,
         updateProfile,
         sendPasswordReset,
+        verifyPasswordResetCode,
+        completePasswordReset,
+        cancelPasswordRecovery,
         logout,
       }}
     >

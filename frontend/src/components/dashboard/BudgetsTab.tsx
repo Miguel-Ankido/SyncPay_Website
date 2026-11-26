@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Edit3, ShieldAlert } from 'lucide-react';
-import { formatBRL } from '../../lib/financeUtils';
+import { AlertTriangle, Edit3, ShieldAlert } from 'lucide-react';
+import { evaluateBudgetExtrapolation, formatBRL } from '../../lib/financeUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { CategoryBudget } from '../../types/finance';
@@ -13,6 +13,8 @@ export const BudgetsTab: React.FC = () => {
 
   const userIncome = user?.monthlyIncome && user.monthlyIncome > 0 ? user.monthlyIncome : 0;
   const isOverIncome = userIncome > 0 && monthlyBudget.spent > userIncome;
+  const isTotalBudgetOverIncome = userIncome > 0 && monthlyBudget.limit > userIncome;
+  const totalBudgetExcess = isTotalBudgetOverIncome ? monthlyBudget.limit - userIncome : 0;
 
   const radius = 50;
   const circumference = 2 * Math.PI * radius;
@@ -36,6 +38,25 @@ export const BudgetsTab: React.FC = () => {
         </span>
         <h2 className="text-2xl sm:text-3xl font-black text-white">Limites &amp; Orçamento</h2>
       </div>
+
+      {/* Alerta quando o limite somado das metas extrapola a renda */}
+      {isTotalBudgetOverIncome && (
+        <div className="p-5 rounded-3xl bg-amber-950/45 border border-amber-500/50 flex items-start gap-3">
+          <AlertTriangle className="w-6 h-6 text-amber-300 flex-shrink-0 mt-0.5" />
+          <div>
+            <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+              Limite Extrapolado nas Metas • +{formatBRL(totalBudgetExcess)} acima da renda
+            </span>
+            <h4 className="text-base font-extrabold text-white mt-0.5">
+              A soma dos tetos configurados extrapola sua renda mensal!
+            </h4>
+            <p className="text-xs sm:text-sm text-slate-300 mt-1">
+              O orçamento somado das metas (<strong>{formatBRL(monthlyBudget.limit)}</strong>) ultrapassa sua renda
+              cadastrada de <strong>{formatBRL(userIncome)}</strong>.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Alerta caso gastos ultrapassem a renda */}
       {isOverIncome && (
@@ -94,10 +115,21 @@ export const BudgetsTab: React.FC = () => {
 
         <div className="flex-1 w-full grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div className="p-4 rounded-2xl bg-black/35 border border-white/10">
-            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              Teto Somado
-            </span>
-            <span className="text-lg font-black text-white mt-1 block">
+            <div className="flex items-center justify-between gap-1">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                Teto Somado
+              </span>
+              {isTotalBudgetOverIncome && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-black">
+                  EXTRAPOLADO
+                </span>
+              )}
+            </div>
+            <span
+              className={`text-lg font-black mt-1 block ${
+                isTotalBudgetOverIncome ? 'text-amber-300' : 'text-white'
+              }`}
+            >
               {formatBRL(monthlyBudget.limit)}
             </span>
           </div>
@@ -141,7 +173,13 @@ export const BudgetsTab: React.FC = () => {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {expenseCategories.map((cat) => {
-          const hasLimit = cat.budgetLimit > 0;
+          const evalRes = evaluateBudgetExtrapolation(
+            cat.spent,
+            cat.budgetLimit,
+            monthlyBudget.limit,
+            userIncome,
+          );
+          const hasLimit = evalRes.hasLimit;
           const pct = hasLimit ? Math.round((cat.spent / cat.budgetLimit) * 100) : 0;
 
           let barColor = '#A3E635';
@@ -154,7 +192,7 @@ export const BudgetsTab: React.FC = () => {
             badgeClass = 'bg-white/5 text-slate-400 border-white/10';
           } else if (pct > 90) {
             barColor = '#ef4444';
-            badgeText = pct >= 100 ? 'ESTOURADO' : 'CRÍTICO';
+            badgeText = pct > 100 ? 'LIMITE EXTRAPOLADO' : pct === 100 ? 'ESTOURADO' : 'CRÍTICO';
             badgeClass = 'bg-rose-500/15 text-rose-400 border-rose-500/35';
           } else if (pct >= 75) {
             barColor = '#f59e0b';
@@ -162,20 +200,42 @@ export const BudgetsTab: React.FC = () => {
             badgeClass = 'bg-amber-500/15 text-amber-300 border-amber-500/35';
           }
 
+          const extrapolationWarning =
+            evalRes.isSpentExtrapolated && evalRes.isSingleLimitOverIncome
+              ? `⚠️ Limite extrapolado: gasto excedeu em ${formatBRL(evalRes.spentExcessAmount)} e a meta ultrapassa sua renda em ${formatBRL(evalRes.singleIncomeExcessAmount)}.`
+              : evalRes.isSpentExtrapolated
+                ? `⚠️ Limite extrapolado na meta: gasto ultrapassou o teto em ${formatBRL(evalRes.spentExcessAmount)}.`
+                : evalRes.isSingleLimitOverIncome
+                  ? `⚠️ Limite extrapolado na meta: teto definido ultrapassa sua renda mensal em ${formatBRL(evalRes.singleIncomeExcessAmount)}.`
+                  : evalRes.isTotalBudgetOverIncome
+                    ? `⚠️ Orçamento extrapolado: soma das metas ultrapassa sua renda em ${formatBRL(evalRes.totalIncomeExcessAmount)}.`
+                    : null;
+
           return (
             <button
               key={cat.id}
               type="button"
               onClick={() => setSelectedCategory(cat)}
-              className="p-5 rounded-3xl bg-[#140a1d]/90 hover:bg-[#1b0d28] border border-white/10 hover:border-brandPurple/50 text-left transition group"
+              className={`p-5 rounded-3xl bg-[#140a1d]/90 hover:bg-[#1b0d28] border text-left transition group ${
+                evalRes.isSpentExtrapolated
+                  ? 'border-rose-500/50 hover:border-rose-400'
+                  : evalRes.isSingleLimitOverIncome || evalRes.isTotalBudgetOverIncome
+                    ? 'border-amber-500/45 hover:border-amber-400'
+                    : 'border-white/10 hover:border-brandPurple/50'
+              }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="w-3 h-3 rounded-full" style={{ backgroundColor: cat.color }} />
                   <span className="text-base font-extrabold text-white">{cat.name}</span>
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${badgeClass}`}>
                     {badgeText}
                   </span>
+                  {(evalRes.isSingleLimitOverIncome || evalRes.isTotalBudgetOverIncome) && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-amber-500/15 text-amber-300 border-amber-500/35">
+                      LIMITE EXTRAPOLADO
+                    </span>
+                  )}
                 </div>
                 <span className="text-xs font-bold text-slate-300">
                   <strong className="text-white">{formatBRL(cat.spent)}</strong> /{' '}
@@ -192,6 +252,18 @@ export const BudgetsTab: React.FC = () => {
                   }}
                 />
               </div>
+
+              {extrapolationWarning && (
+                <div
+                  className={`mt-3 px-3 py-2 rounded-xl border text-[11px] font-bold ${
+                    evalRes.isSpentExtrapolated
+                      ? 'bg-rose-950/55 border-rose-500/40 text-rose-200'
+                      : 'bg-amber-950/50 border-amber-500/40 text-amber-200'
+                  }`}
+                >
+                  {extrapolationWarning}
+                </div>
+              )}
 
               <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
                 <span>{hasLimit ? `${pct}% utilizado` : 'Toque para definir um teto'}</span>

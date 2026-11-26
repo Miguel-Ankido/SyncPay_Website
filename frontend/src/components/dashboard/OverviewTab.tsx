@@ -9,7 +9,14 @@ import {
   TrendingUp,
   Wallet,
 } from 'lucide-react';
-import { CATEGORY_MAP, formatBRL, formatCompactNumber, getBankColor } from '../../lib/financeUtils';
+import {
+  CATEGORY_MAP,
+  evaluateBudgetExtrapolation,
+  formatBRL,
+  formatCompactNumber,
+  getBankColor,
+  isImageAvatarUri,
+} from '../../lib/financeUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { Transaction } from '../../types/finance';
@@ -20,12 +27,14 @@ interface OverviewTabProps {
   onNewTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
   onNavigateTab: (tab: DashboardTabKey) => void;
+  onOpenProfile?: () => void;
 }
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
   onNewTransaction,
   onEditTransaction,
   onNavigateTab,
+  onOpenProfile,
 }) => {
   const { user } = useAuth();
   const {
@@ -43,10 +52,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
 
+  const firstName = user?.name ? user.name.trim().split(' ')[0] : 'Usuário';
+  const userInitial = user?.name ? user.name.trim().charAt(0).toUpperCase() : 'U';
+
   const userIncome = user?.monthlyIncome && user.monthlyIncome > 0 ? user.monthlyIncome : 0;
   const currentMonthSpent = monthlyBudget.spent;
   const isOverIncome = userIncome > 0 && currentMonthSpent > userIncome;
   const isNearIncome = userIncome > 0 && !isOverIncome && currentMonthSpent >= userIncome * 0.85;
+  const isTotalBudgetOverIncome = userIncome > 0 && monthlyBudget.limit > userIncome;
 
   const weekTotal = weeklyData.reduce((sum, d) => sum + d.amount, 0);
   const maxDayAmount = Math.max(...weeklyData.map((d) => d.amount), 1);
@@ -64,6 +77,69 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Cabeçalho Home com Foto de Perfil */}
+      <div className="p-4 sm:p-5 rounded-3xl bg-gradient-to-r from-[#250d30]/90 via-[#170921] to-[#12071a] border border-brandPurple/40 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            title="Editar foto e perfil"
+            className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#250d30] border-2 border-brandPurple/60 hover:border-neon flex items-center justify-center text-xl font-black text-neon overflow-hidden flex-shrink-0 transition shadow-purple-glow"
+          >
+            {isImageAvatarUri(user?.avatarUrl) ? (
+              <img
+                src={user?.avatarUrl}
+                alt={`Foto de ${firstName}`}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <span>{user?.avatarUrl || userInitial}</span>
+            )}
+          </button>
+          <div className="min-w-0">
+            <span className="block text-[10px] font-bold uppercase tracking-widest text-brandPurple-light">
+              Bem-vindo(a) de volta
+            </span>
+            <h1 className="text-xl sm:text-2xl font-black text-white truncate">Olá, {firstName}</h1>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenProfile}
+          className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-bold text-slate-200 hover:text-neon transition flex-shrink-0"
+        >
+          Editar Foto / Perfil
+        </button>
+      </div>
+
+      {/* Aviso de Metas Extrapoladas */}
+      {isTotalBudgetOverIncome && (
+        <div className="p-4 sm:p-5 rounded-3xl bg-amber-950/45 border border-amber-500/45 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-2xl bg-amber-500/20 text-amber-300 flex-shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                Limite Extrapolado nas Metas
+              </span>
+              <p className="text-xs sm:text-sm text-slate-200 mt-0.5">
+                A soma dos limites das metas ({formatBRL(monthlyBudget.limit)}) ultrapassa sua renda mensal (
+                {formatBRL(userIncome)}) em{' '}
+                <strong className="text-amber-300">{formatBRL(monthlyBudget.limit - userIncome)}</strong>.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('budgets')}
+            className="px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-bold text-amber-200 transition self-start sm:self-center"
+          >
+            Ver Metas →
+          </button>
+        </div>
+      )}
       {/* Alertas de Renda Mensal */}
       {isOverIncome && (
         <div className="p-4 sm:p-5 rounded-3xl bg-rose-950/50 border border-rose-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -338,17 +414,28 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="space-y-4">
               {topBudgetCategories.map((cat) => {
                 const pct = cat.budgetLimit > 0 ? Math.round((cat.spent / cat.budgetLimit) * 100) : 0;
+                const ext = evaluateBudgetExtrapolation(
+                  cat.spent,
+                  cat.budgetLimit,
+                  monthlyBudget.limit,
+                  userIncome,
+                );
                 const barColor =
                   pct > 90 ? '#ef4444' : pct >= 75 ? '#f59e0b' : cat.color;
 
                 return (
                   <div key={cat.id}>
-                    <div className="flex items-center justify-between text-xs mb-1.5">
-                      <span className="font-bold text-slate-200 flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cat.color }} />
-                        {cat.name}
+                    <div className="flex items-center justify-between text-xs mb-1.5 gap-2">
+                      <span className="font-bold text-slate-200 flex items-center gap-2 min-w-0">
+                        <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: cat.color }} />
+                        <span className="truncate">{cat.name}</span>
+                        {ext.isAnyExtrapolated && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 text-[9px] font-extrabold flex-shrink-0">
+                            EXTRAPOLADO
+                          </span>
+                        )}
                       </span>
-                      <span className="text-slate-400 font-semibold">
+                      <span className="text-slate-400 font-semibold flex-shrink-0">
                         <strong className="text-white">{formatBRL(cat.spent)}</strong> /{' '}
                         {cat.budgetLimit > 0 ? formatBRL(cat.budgetLimit) : '∞'}
                       </span>
