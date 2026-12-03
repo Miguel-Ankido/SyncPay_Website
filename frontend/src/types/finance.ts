@@ -36,10 +36,55 @@ export interface Transaction {
   category: CategoryId;
   bankName: string;
   note?: string;
+  installmentGroupId?: string;
+  installmentNumber?: number;
+  installmentTotal?: number;
+  installmentTotalAmount?: number;
   timestamp: number;
   dateIso: string;
   isBusiness: boolean;
   updatedAt: string;
+}
+
+export interface NotificationPreferences {
+  alert_installments_enabled: boolean;
+  alert_limit_enabled: boolean;
+  limit_alert_threshold: number;
+  local_push_enabled: boolean;
+  updated_at?: string;
+}
+
+export type AppAlertKind =
+  | 'INSTALLMENT_PROGRESS'
+  | 'BUDGET_LIMIT_WARNING'
+  | 'BUDGET_LIMIT_EXCEEDED';
+
+export type AppAlertSeverity = 'info' | 'warning' | 'danger';
+
+export interface AppAlert {
+  id: string;
+  kind: AppAlertKind;
+  severity: AppAlertSeverity;
+  title: string;
+  message: string;
+  targetTab?: 'transactions' | 'budgets';
+  relatedId?: string;
+  createdAt: number;
+}
+
+export interface InstallmentPlanSummary {
+  groupId: string;
+  title: string;
+  bankName: string;
+  category: CategoryId;
+  totalAmount: number;
+  totalInstallments: number;
+  paidOrCurrentCount: number;
+  remainingCount: number;
+  remainingAmount: number;
+  currentInstallment: number;
+  currentAmount: number;
+  nextDueDate: number | null;
 }
 
 export interface CategoryBudget {

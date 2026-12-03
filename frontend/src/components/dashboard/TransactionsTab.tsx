@@ -374,6 +374,18 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
                             <p className="text-sm font-bold text-white truncate">{tx.title}</p>
+                            {tx.installmentTotal && tx.installmentTotal > 1 && (
+                              <span
+                                title={
+                                  tx.installmentTotalAmount
+                                    ? `Total da compra: ${formatBRL(tx.installmentTotalAmount)}`
+                                    : undefined
+                                }
+                                className="px-2 py-0.5 rounded-md text-[10px] font-black bg-[#250d30] text-neon border border-neon/40"
+                              >
+                                {tx.installmentNumber || 1}/{tx.installmentTotal}
+                              </span>
+                            )}
                             {tx.isBusiness && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-brandPurple/25 text-brandPurple-light border border-brandPurple/40">
                                 PJ

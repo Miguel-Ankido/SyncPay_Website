@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Bell,
   Globe,
   LayoutDashboard,
   Loader2,
@@ -21,6 +22,7 @@ import { useFinance } from '../../context/financeContextDef';
 import type { Account, Transaction } from '../../types/finance';
 import { AccountsTab } from './AccountsTab';
 import { AccountModal } from './AccountModal';
+import { AlertsCenterModal } from './AlertsCenterModal';
 import { AnalyticsTab } from './AnalyticsTab';
 import { BudgetsTab } from './BudgetsTab';
 import { OverviewTab, type DashboardTabKey } from './OverviewTab';
@@ -48,7 +50,8 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   releaseInfo,
 }) => {
   const { user, logout } = useAuth();
-  const { isLoading, isSyncing, syncError, lastSyncedAt, refreshData } = useFinance();
+  const { isLoading, isSyncing, syncError, lastSyncedAt, refreshData, unreadAlertsCount } =
+    useFinance();
 
   const [activeTab, setActiveTab] = useState<DashboardTabKey>('overview');
   const [txModalOpen, setTxModalOpen] = useState(false);
@@ -58,6 +61,14 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   const [editingAcc, setEditingAcc] = useState<Account | null>(null);
 
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [alertsModalState, setAlertsModalState] = useState<{
+    open: boolean;
+    tab: 'ALERTS' | 'PREFERENCES';
+  }>({ open: false, tab: 'ALERTS' });
+
+  const openAlertsModal = (tab: 'ALERTS' | 'PREFERENCES' = 'ALERTS') => {
+    setAlertsModalState({ open: true, tab });
+  };
 
   const openNewTransaction = () => {
     setEditingTx(null);
@@ -156,6 +167,20 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             >
               <Globe className="w-3.5 h-3.5 text-brandPurple-light" />
               <span className="hidden sm:inline">Site</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAlertsModal('ALERTS')}
+              title="Central de Alertas e Preferências de Notificações"
+              className="relative p-2.5 rounded-xl bg-[#250d30]/90 hover:bg-[#371547] border border-brandPurple/45 text-slate-200 transition"
+            >
+              <Bell className="w-4 h-4 text-neon" />
+              {unreadAlertsCount > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-neon text-slate-950 text-[10px] font-black flex items-center justify-center">
+                  {unreadAlertsCount > 9 ? '9+' : unreadAlertsCount}
+                </span>
+              )}
             </button>
 
             <button
@@ -296,6 +321,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                   onEditTransaction={openEditTransaction}
                   onNavigateTab={setActiveTab}
                   onOpenProfile={() => setProfileModalOpen(true)}
+                  onOpenAlerts={openAlertsModal}
                 />
               )}
               {activeTab === 'transactions' && (
@@ -360,6 +386,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       <ProfileSettingsModal
         isOpen={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
+        onOpenNotificationsMenu={() => {
+          setProfileModalOpen(false);
+          openAlertsModal('PREFERENCES');
+        }}
+      />
+
+      <AlertsCenterModal
+        isOpen={alertsModalState.open}
+        initialTab={alertsModalState.tab}
+        onClose={() => setAlertsModalState((prev) => ({ ...prev, open: false }))}
+        onNavigateTab={setActiveTab}
       />
     </div>
   );

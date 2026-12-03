@@ -9,6 +9,16 @@ import {
   getBankColor,
   normalizeCategoryId,
 } from '../lib/financeUtils';
+import {
+  buildInstallmentTransactions,
+  isFutureInstallment,
+  stripInstallmentSuffix,
+  summarizeInstallmentPlans,
+} from '../lib/installmentUtils';
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  evaluateAppAlerts,
+} from '../lib/alertEngine';
 import type {
   Account,
   AccountType,
@@ -17,9 +27,9 @@ import type {
   CategoryId,
   DaySpending,
   MonthSpending,
+  NotificationPreferences,
   PaymentMethod,
   Transaction,
-  TransactionType,
 } from '../types/finance';
 import { useAuth } from './authContextDef';
 import {
@@ -31,6 +41,27 @@ import {
 
 const VALID_PAYMENT_METHODS: PaymentMethod[] = ['PIX', 'DEBIT', 'CREDIT', 'TRANSFER', 'CASH'];
 const VALID_ACCOUNT_TYPES: AccountType[] = ['CHECKING', 'CREDIT_CARD', 'INVESTMENT', 'CASH'];
+
+function asPositiveInt(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n >= 1 ? Math.round(n) : undefined;
+}
+
+function asPositiveNum(value: unknown): number | undefined {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = 'message' in err ? String((err as { message?: unknown }).message || '') : '';
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('installment_') ||
+    lower.includes('pgrst204') ||
+    (lower.includes('column') && lower.includes('does not exist'))
+  );
+}
 
 function parseDbTransaction(row: Record<string, unknown>): Transaction | null {
   const id = typeof row.id === 'string' ? row.id : '';
@@ -45,7 +76,7 @@ function parseDbTransaction(row: Record<string, unknown>): Transaction | null {
 
   const parsedTs = new Date(dateStr).getTime();
   const timestamp = Number.isNaN(parsedTs) ? Date.now() : parsedTs;
-  const { bankName, note } = decodeBankDescription(
+  const { bankName, note, installment } = decodeBankDescription(
     typeof row.description === 'string' ? row.description : undefined,
   );
   const rawMethod = typeof row.payment_method === 'string' ? row.payment_method : 'PIX';
@@ -72,6 +103,14 @@ function parseDbTransaction(row: Record<string, unknown>): Transaction | null {
     ),
     bankName,
     note,
+    installmentGroupId:
+      typeof row.installment_group_id === 'string'
+        ? row.installment_group_id
+        : installment?.groupId,
+    installmentNumber: asPositiveInt(row.installment_number) ?? installment?.number,
+    installmentTotal: asPositiveInt(row.installment_total) ?? installment?.total,
+    installmentTotalAmount:
+      asPositiveNum(row.installment_total_amount) ?? installment?.totalAmount,
     timestamp,
     dateIso: new Date(timestamp).toISOString(),
     isBusiness: row.is_business === true,
@@ -93,7 +132,8 @@ function parseDbAccount(row: Record<string, unknown>): Account | null {
   }
 
   const icon = typeof row.icon === 'string' ? row.icon : undefined;
-  const isCustomBank = icon && icon !== 'wallet' && icon !== '🏦' && icon !== '💳' && icon !== '📈' && icon !== '💵';
+  const isCustomBank =
+    icon && icon !== 'wallet' && icon !== '🏦' && icon !== '💳' && icon !== '📈' && icon !== '💵';
   const initialBalance = Number(row.initial_balance);
 
   return {
@@ -126,6 +166,46 @@ function formatSupabaseFinanceError(err: unknown): string {
   return message;
 }
 
+function toDbInsertRow(tx: Transaction, includeInstallmentColumns: boolean) {
+  const installmentMeta =
+    tx.installmentGroupId && tx.installmentTotal && tx.installmentTotal > 1
+      ? {
+          groupId: tx.installmentGroupId,
+          number: tx.installmentNumber || 1,
+          total: tx.installmentTotal,
+          totalAmount: tx.installmentTotalAmount,
+        }
+      : undefined;
+
+  const base = {
+    id: tx.id,
+    user_id: tx.userId,
+    account_id: tx.accountId || null,
+    category_id: tx.category,
+    amount: tx.amount,
+    type: tx.type,
+    payment_method: tx.paymentMethod,
+    merchant: tx.title,
+    description: encodeBankDescription(tx.bankName, tx.note, installmentMeta),
+    date: tx.dateIso,
+    is_business: tx.isBusiness,
+    updated_at: tx.updatedAt,
+    is_deleted: false,
+  };
+
+  if (!includeInstallmentColumns) {
+    return base;
+  }
+
+  return {
+    ...base,
+    installment_group_id: tx.installmentGroupId ?? null,
+    installment_number: tx.installmentNumber ?? null,
+    installment_total: tx.installmentTotal ?? null,
+    installment_total_amount: tx.installmentTotalAmount ?? null,
+  };
+}
+
 export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
   const userId = user?.id;
@@ -138,6 +218,106 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [budgetLimits, setBudgetLimits] = useState<Partial<Record<CategoryId, number>>>({});
+  const [notificationPreferences, setNotificationPreferences] = useState<NotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES,
+  );
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!userId) {
+      setNotificationPreferences(DEFAULT_NOTIFICATION_PREFERENCES);
+      setDismissedAlertIds([]);
+      return;
+    }
+
+    const prefsKey = `syncpay:notification_prefs:${userId}`;
+    const dismissedKey = `syncpay:dismissed_alerts:${userId}`;
+
+    try {
+      const rawPrefs = window.localStorage.getItem(prefsKey);
+      if (rawPrefs) {
+        setNotificationPreferences({ ...DEFAULT_NOTIFICATION_PREFERENCES, ...JSON.parse(rawPrefs) });
+      }
+      const rawDismissed = window.localStorage.getItem(dismissedKey);
+      if (rawDismissed) {
+        const parsed = JSON.parse(rawDismissed);
+        if (Array.isArray(parsed)) setDismissedAlertIds(parsed);
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    supabase
+      .from('notification_preferences')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!error && data) {
+          const synced: NotificationPreferences = {
+            alert_installments_enabled: data.alert_installments_enabled !== false,
+            alert_limit_enabled: data.alert_limit_enabled !== false,
+            limit_alert_threshold: Number.isFinite(Number(data.limit_alert_threshold))
+              ? Math.min(100, Math.max(50, Number(data.limit_alert_threshold)))
+              : 80,
+            local_push_enabled: data.local_push_enabled !== false,
+            updated_at: typeof data.updated_at === 'string' ? data.updated_at : undefined,
+          };
+          setNotificationPreferences(synced);
+          try {
+            window.localStorage.setItem(prefsKey, JSON.stringify(synced));
+          } catch {
+            // ignore
+          }
+        }
+      });
+  }, [userId]);
+
+  const updateNotificationPreferences = useCallback(
+    async (partial: Partial<NotificationPreferences>) => {
+      const next: NotificationPreferences = {
+        ...notificationPreferences,
+        ...partial,
+        limit_alert_threshold: Math.min(
+          100,
+          Math.max(
+            50,
+            Number(partial.limit_alert_threshold ?? notificationPreferences.limit_alert_threshold) ||
+              80,
+          ),
+        ),
+        updated_at: new Date().toISOString(),
+      };
+
+      setNotificationPreferences(next);
+
+      if (userId) {
+        try {
+          window.localStorage.setItem(`syncpay:notification_prefs:${userId}`, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+
+        await supabase
+          .from('notification_preferences')
+          .upsert(
+            [
+              {
+                user_id: userId,
+                alert_installments_enabled: next.alert_installments_enabled,
+                alert_limit_enabled: next.alert_limit_enabled,
+                limit_alert_threshold: next.limit_alert_threshold,
+                local_push_enabled: next.local_push_enabled,
+                updated_at: next.updated_at,
+              },
+            ],
+            { onConflict: 'user_id' },
+          )
+          .then(() => undefined, () => undefined);
+      }
+    },
+    [notificationPreferences, userId],
+  );
 
   const refreshData = useCallback(async () => {
     if (!userId) {
@@ -256,125 +436,205 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [userId, refreshData]);
 
+  const upsertTransactionsWithFallback = useCallback(async (items: Transaction[]) => {
+    const extRows = items.map((t) => toDbInsertRow(t, true));
+    const { error } = await supabase.from('transactions').upsert(extRows, { onConflict: 'id' });
+    if (error) {
+      if (isMissingColumnError(error)) {
+        const baseRows = items.map((t) => toDbInsertRow(t, false));
+        const { error: fallbackError } = await supabase
+          .from('transactions')
+          .upsert(baseRows, { onConflict: 'id' });
+        if (fallbackError) {
+          throw fallbackError;
+        }
+        return;
+      }
+      throw error;
+    }
+  }, []);
+
   const addTransaction = useCallback(
     async (input: TransactionInput): Promise<{ success: boolean; error?: string }> => {
       if (!userId) return { success: false, error: 'Sessão inválida.' };
 
-      const id = generateUuid();
+      const instCount = Math.max(1, Math.round(input.installmentCount || 1));
       const nowIso = new Date().toISOString();
-      const txTimestamp = new Date(input.dateIso).getTime();
-      const validIso = Number.isNaN(txTimestamp) ? nowIso : new Date(txTimestamp).toISOString();
+      const firstDateIso = input.firstInstallmentDateIso || input.dateIso;
+      const parsedTs = new Date(firstDateIso).getTime();
+      const validTs = Number.isNaN(parsedTs) ? Date.now() : parsedTs;
 
-      const payload = {
-        id,
-        user_id: userId,
-        account_id: input.accountId || null,
-        category_id: input.category,
-        amount: input.amount,
-        type: input.type,
-        payment_method: input.paymentMethod,
-        merchant: input.title.trim() || (input.type === 'INCOME' ? 'Receita' : 'Despesa'),
-        description: encodeBankDescription(input.bankName, input.note),
-        date: validIso,
-        is_business: Boolean(input.isBusiness),
-        updated_at: nowIso,
-        is_deleted: false,
-      };
+      if (instCount > 1) {
+        const groupId = generateUuid();
+        const generated = buildInstallmentTransactions({
+          groupId,
+          userId,
+          accountId: input.accountId || undefined,
+          title: input.title.trim() || (input.type === 'INCOME' ? 'Receita Parcelada' : 'Compra Parcelada'),
+          totalAmount: input.amount,
+          installmentCount: instCount,
+          firstDateTimestamp: validTs,
+          type: input.type,
+          category: input.category,
+          bankName: input.bankName || 'Manual',
+          paymentMethod: input.paymentMethod || 'CREDIT',
+          note: input.note?.trim() || undefined,
+          isBusiness: Boolean(input.isBusiness),
+          generateId: generateUuid,
+        });
 
-      const { error } = await supabase.from('transactions').insert([payload]);
-      if (error) {
-        return { success: false, error: formatSupabaseFinanceError(error) };
+        try {
+          await upsertTransactionsWithFallback(generated);
+        } catch (err) {
+          return { success: false, error: formatSupabaseFinanceError(err) };
+        }
+
+        setTransactions((prev) => [...generated, ...prev].sort((a, b) => b.timestamp - a.timestamp));
+        setLastSyncedAt(new Date());
+        return { success: true };
       }
 
+      const id = generateUuid();
+      const validIso = new Date(validTs).toISOString();
       const newTx: Transaction = {
         id,
         userId,
         accountId: input.accountId || undefined,
-        title: payload.merchant,
+        title: input.title.trim() || (input.type === 'INCOME' ? 'Receita' : 'Despesa'),
         amount: input.amount,
         type: input.type,
         paymentMethod: input.paymentMethod,
         category: input.category,
         bankName: input.bankName || 'Manual',
         note: input.note?.trim() || undefined,
-        timestamp: new Date(validIso).getTime(),
+        timestamp: validTs,
         dateIso: validIso,
-        isBusiness: payload.is_business,
+        isBusiness: Boolean(input.isBusiness),
         updatedAt: nowIso,
       };
+
+      try {
+        await upsertTransactionsWithFallback([newTx]);
+      } catch (err) {
+        return { success: false, error: formatSupabaseFinanceError(err) };
+      }
 
       setTransactions((prev) => [newTx, ...prev].sort((a, b) => b.timestamp - a.timestamp));
       setLastSyncedAt(new Date());
       return { success: true };
     },
-    [userId],
+    [userId, upsertTransactionsWithFallback],
   );
 
   const updateTransaction = useCallback(
     async (id: string, input: TransactionInput): Promise<{ success: boolean; error?: string }> => {
       if (!userId) return { success: false, error: 'Sessão inválida.' };
 
+      const existing = transactions.find((t) => t.id === id);
       const nowIso = new Date().toISOString();
       const txTimestamp = new Date(input.dateIso).getTime();
-      const validIso = Number.isNaN(txTimestamp) ? nowIso : new Date(txTimestamp).toISOString();
+      const validTs = Number.isNaN(txTimestamp) ? Date.now() : txTimestamp;
+      const validIso = new Date(validTs).toISOString();
 
-      const payload = {
-        account_id: input.accountId || null,
-        category_id: input.category,
+      const updatedTx: Transaction = {
+        id,
+        userId,
+        accountId: input.accountId || undefined,
+        title: input.title.trim() || (input.type === 'INCOME' ? 'Receita' : 'Despesa'),
         amount: input.amount,
         type: input.type,
-        payment_method: input.paymentMethod,
-        merchant: input.title.trim() || (input.type === 'INCOME' ? 'Receita' : 'Despesa'),
-        description: encodeBankDescription(input.bankName, input.note),
-        date: validIso,
-        is_business: Boolean(input.isBusiness),
-        updated_at: nowIso,
+        paymentMethod: input.paymentMethod,
+        category: input.category,
+        bankName: input.bankName || 'Manual',
+        note: input.note?.trim() || undefined,
+        installmentGroupId: existing?.installmentGroupId,
+        installmentNumber: existing?.installmentNumber,
+        installmentTotal: existing?.installmentTotal,
+        installmentTotalAmount: existing?.installmentTotalAmount,
+        timestamp: validTs,
+        dateIso: validIso,
+        isBusiness: Boolean(input.isBusiness),
+        updatedAt: nowIso,
       };
 
-      const { error } = await supabase
-        .from('transactions')
-        .update(payload)
-        .eq('id', id)
-        .eq('user_id', userId);
-
-      if (error) {
-        return { success: false, error: formatSupabaseFinanceError(error) };
+      try {
+        await upsertTransactionsWithFallback([updatedTx]);
+      } catch (err) {
+        return { success: false, error: formatSupabaseFinanceError(err) };
       }
 
       setTransactions((prev) =>
         prev
-          .map((tx) =>
-            tx.id === id
-              ? {
-                  ...tx,
-                  accountId: input.accountId || undefined,
-                  title: payload.merchant,
-                  amount: input.amount,
-                  type: input.type,
-                  paymentMethod: input.paymentMethod,
-                  category: input.category,
-                  bankName: input.bankName || 'Manual',
-                  note: input.note?.trim() || undefined,
-                  timestamp: new Date(validIso).getTime(),
-                  dateIso: validIso,
-                  isBusiness: payload.is_business,
-                  updatedAt: nowIso,
-                }
-              : tx,
-          )
+          .map((tx) => (tx.id === id ? updatedTx : tx))
           .sort((a, b) => b.timestamp - a.timestamp),
       );
       setLastSyncedAt(new Date());
       return { success: true };
     },
-    [userId],
+    [userId, transactions, upsertTransactionsWithFallback],
+  );
+
+  const convertTransactionToInstallments = useCallback(
+    async (
+      tx: Transaction,
+      installmentCount: number,
+      firstDateIso?: string,
+    ): Promise<{ success: boolean; error?: string }> => {
+      if (!userId) return { success: false, error: 'Sessão inválida.' };
+
+      const count = Math.max(2, Math.min(48, Math.round(installmentCount)));
+      const groupId = tx.installmentGroupId || generateUuid();
+      const totalAmount =
+        tx.installmentTotalAmount && tx.installmentTotalAmount > 0
+          ? tx.installmentTotalAmount
+          : tx.amount;
+      const firstTs = firstDateIso ? new Date(firstDateIso).getTime() : tx.timestamp;
+      const validFirstTs = Number.isNaN(firstTs) ? tx.timestamp : firstTs;
+      const baseTitle = stripInstallmentSuffix(tx.title) || 'Compra Parcelada';
+
+      const generated = buildInstallmentTransactions({
+        groupId,
+        userId,
+        accountId: tx.accountId,
+        title: baseTitle,
+        totalAmount,
+        installmentCount: count,
+        firstDateTimestamp: validFirstTs,
+        type: tx.type,
+        category: tx.category,
+        bankName: tx.bankName,
+        paymentMethod: tx.paymentMethod || 'CREDIT',
+        note: tx.note,
+        isBusiness: tx.isBusiness,
+        generateId: generateUuid,
+      });
+
+      const [firstInst, ...restInst] = generated;
+      const allInstallments: Transaction[] = [{ ...firstInst, id: tx.id }, ...restInst];
+
+      try {
+        await upsertTransactionsWithFallback(allInstallments);
+      } catch (err) {
+        return { success: false, error: formatSupabaseFinanceError(err) };
+      }
+
+      setTransactions((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            item.id !== tx.id && (!tx.installmentGroupId || item.installmentGroupId !== groupId),
+        );
+        return [...allInstallments, ...filtered].sort((a, b) => b.timestamp - a.timestamp);
+      });
+      setLastSyncedAt(new Date());
+      return { success: true };
+    },
+    [userId, upsertTransactionsWithFallback],
   );
 
   const deleteTransaction = useCallback(
     async (id: string): Promise<{ success: boolean; error?: string }> => {
       if (!userId) return { success: false, error: 'Sessão inválida.' };
 
-      // Soft delete compatível com sincronização offline-first do app Android
       const { error } = await supabase
         .from('transactions')
         .update({
@@ -393,6 +653,39 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return { success: true };
     },
     [userId],
+  );
+
+  const deleteInstallmentGroup = useCallback(
+    async (groupId: string): Promise<{ success: boolean; error?: string }> => {
+      if (!userId) return { success: false, error: 'Sessão inválida.' };
+      if (!groupId) return { success: false, error: 'Grupo inválido.' };
+
+      const matchingIds = transactions
+        .filter((t) => t.installmentGroupId === groupId)
+        .map((t) => t.id);
+
+      if (matchingIds.length === 0) {
+        return { success: true };
+      }
+
+      const { error } = await supabase
+        .from('transactions')
+        .update({
+          is_deleted: true,
+          updated_at: new Date().toISOString(),
+        })
+        .in('id', matchingIds)
+        .eq('user_id', userId);
+
+      if (error) {
+        return { success: false, error: formatSupabaseFinanceError(error) };
+      }
+
+      setTransactions((prev) => prev.filter((tx) => tx.installmentGroupId !== groupId));
+      setLastSyncedAt(new Date());
+      return { success: true };
+    },
+    [userId, transactions],
   );
 
   const addAccount = useCallback(
@@ -548,7 +841,12 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [userId],
   );
 
-  // Saldos calculados por conta (Saldo Inicial + Receitas - Despesas vinculadas)
+  // Transações realizadas até a competência atual (parcelas futuras não distorcem saldo)
+  const realizedTransactions = useMemo(
+    () => transactions.filter((t) => !isFutureInstallment(t)),
+    [transactions],
+  );
+
   const accountBalances = useMemo<Record<string, AccountCalculatedBalance>>(() => {
     const map: Record<string, AccountCalculatedBalance> = {};
     for (const acc of accounts) {
@@ -561,7 +859,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
 
-    for (const tx of transactions) {
+    for (const tx of realizedTransactions) {
       if (!tx.accountId || !map[tx.accountId]) continue;
       if (tx.type === 'INCOME') {
         map[tx.accountId].income += tx.amount;
@@ -574,15 +872,29 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     return map;
-  }, [accounts, transactions]);
+  }, [accounts, realizedTransactions]);
 
   const totalIncome = useMemo(
-    () => transactions.filter((t) => t.type === 'INCOME').reduce((sum, t) => sum + t.amount, 0),
-    [transactions],
+    () =>
+      realizedTransactions
+        .filter((t) => t.type === 'INCOME')
+        .reduce((sum, t) => sum + t.amount, 0),
+    [realizedTransactions],
   );
 
   const totalExpenses = useMemo(
-    () => transactions.filter((t) => t.type === 'EXPENSE').reduce((sum, t) => sum + t.amount, 0),
+    () =>
+      realizedTransactions
+        .filter((t) => t.type === 'EXPENSE')
+        .reduce((sum, t) => sum + t.amount, 0),
+    [realizedTransactions],
+  );
+
+  const futureInstallmentsTotal = useMemo(
+    () =>
+      transactions
+        .filter((t) => t.type === 'EXPENSE' && isFutureInstallment(t))
+        .reduce((sum, t) => sum + t.amount, 0),
     [transactions],
   );
 
@@ -593,7 +905,6 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const totalBalance = accountsInitialTotal + (totalIncome - totalExpenses);
 
-  // Categorias com gastos do mês corrente + tetos sincronizados
   const categories = useMemo<CategoryBudget[]>(() => {
     const now = new Date();
     const year = now.getFullYear();
@@ -635,7 +946,69 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return { limit, spent, remaining, percentage };
   }, [categories]);
 
-  // Fluxo semanal (Segunda -> Domingo da semana atual)
+  const installmentPlans = useMemo(
+    () => summarizeInstallmentPlans(transactions),
+    [transactions],
+  );
+
+  const appAlerts = useMemo(
+    () =>
+      evaluateAppAlerts({
+        transactions,
+        categories,
+        monthlyBudget,
+        preferences: notificationPreferences,
+        dismissedIds: dismissedAlertIds,
+      }),
+    [transactions, categories, monthlyBudget, notificationPreferences, dismissedAlertIds],
+  );
+
+  const unreadAlertsCount = appAlerts.length;
+
+  const dismissAlert = useCallback(
+    (alertId: string) => {
+      setDismissedAlertIds((prev) => {
+        const next = Array.from(new Set([...prev, alertId])).slice(-200);
+        if (userId) {
+          try {
+            window.localStorage.setItem(`syncpay:dismissed_alerts:${userId}`, JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+        }
+        return next;
+      });
+    },
+    [userId],
+  );
+
+  const dismissAllAlerts = useCallback(() => {
+    const ids = appAlerts.map((a) => a.id);
+    if (ids.length === 0) return;
+    setDismissedAlertIds((prev) => {
+      const next = Array.from(new Set([...prev, ...ids])).slice(-200);
+      if (userId) {
+        try {
+          window.localStorage.setItem(`syncpay:dismissed_alerts:${userId}`, JSON.stringify(next));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, [appAlerts, userId]);
+
+  const restoreDismissedAlerts = useCallback(() => {
+    setDismissedAlertIds([]);
+    if (userId) {
+      try {
+        window.localStorage.removeItem(`syncpay:dismissed_alerts:${userId}`);
+      } catch {
+        // ignore
+      }
+    }
+  }, [userId]);
+
   const weeklyData = useMemo<DaySpending[]>(() => {
     const now = new Date();
     const currentDay = now.getDay();
@@ -671,7 +1044,6 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }));
   }, [transactions]);
 
-  // Histórico mensal dos últimos 6 meses
   const monthlyHistory = useMemo<MonthSpending[]>(() => {
     const now = new Date();
     const monthNames = [
@@ -709,14 +1081,13 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return list;
   }, [transactions]);
 
-  // Ranking e quebra de gastos por banco
   const bankSummaries = useMemo<BankSpendingSummary[]>(() => {
     const map = new Map<
       string,
       { spent: number; income: number; count: number; catCounts: Record<string, number> }
     >();
 
-    for (const tx of transactions) {
+    for (const tx of realizedTransactions) {
       const key = tx.bankName || 'Manual';
       const entry = map.get(key) || { spent: 0, income: 0, count: 0, catCounts: {} };
       if (tx.type === 'EXPENSE') {
@@ -765,7 +1136,7 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         };
       })
       .sort((a, b) => b.totalSpent - a.totalSpent);
-  }, [transactions]);
+  }, [realizedTransactions]);
 
   return (
     <FinanceContext.Provider
@@ -785,11 +1156,22 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
         accountsInitialTotal,
         totalIncome,
         totalExpenses,
+        futureInstallmentsTotal,
         monthlyBudget,
+        installmentPlans,
+        notificationPreferences,
+        updateNotificationPreferences,
+        appAlerts,
+        unreadAlertsCount,
+        dismissAlert,
+        dismissAllAlerts,
+        restoreDismissedAlerts,
         refreshData,
         addTransaction,
         updateTransaction,
+        convertTransactionToInstallments,
         deleteTransaction,
+        deleteInstallmentGroup,
         addAccount,
         updateAccount,
         deleteAccount,
@@ -800,6 +1182,3 @@ export const FinanceProvider: React.FC<{ children: React.ReactNode }> = ({ child
     </FinanceContext.Provider>
   );
 };
-
-// Re-export type for convenience without ESLint react-refresh friction
-export type { TransactionType };

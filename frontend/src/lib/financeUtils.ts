@@ -1,37 +1,109 @@
 import type { AccountType, CategoryId, PaymentMethod, Transaction } from '../types/finance';
 
 const BANK_PREFIX = '[bank=';
+const INST_PREFIX = '[inst=';
+
+export interface InstallmentDescriptionMeta {
+  groupId: string;
+  number: number;
+  total: number;
+  totalAmount?: number;
+}
 
 /**
  * Mantém compatibilidade 100% bidirecional com o app mobile SmartFinance,
- * que armazena a instituição bancária no início de `description`.
+ * que armazena a instituição bancária no início de `description` e metadados
+ * opcionais de parcelamento na linha seguinte.
  */
-export function encodeBankDescription(bankName: string, note?: string): string {
+export function encodeBankDescription(
+  bankName: string,
+  note?: string,
+  installment?: InstallmentDescriptionMeta,
+): string {
   const cleanBank = (bankName || 'Manual').trim();
   const cleanNote = (note || '').trim();
-  if (!cleanBank) {
-    return cleanNote;
+  const parts: string[] = [];
+  if (cleanBank) {
+    parts.push(`${BANK_PREFIX}${cleanBank}]`);
   }
-  return cleanNote ? `${BANK_PREFIX}${cleanBank}]\n${cleanNote}` : `${BANK_PREFIX}${cleanBank}]`;
+  if (
+    installment &&
+    installment.groupId &&
+    installment.total > 1 &&
+    installment.number >= 1
+  ) {
+    const totalAmtStr =
+      installment.totalAmount && installment.totalAmount > 0
+        ? `|${installment.totalAmount.toFixed(2)}`
+        : '';
+    parts.push(
+      `${INST_PREFIX}${installment.groupId}|${installment.number}/${installment.total}${totalAmtStr}]`,
+    );
+  }
+  if (cleanNote) {
+    parts.push(cleanNote);
+  }
+  return parts.join('\n');
 }
 
-export function decodeBankDescription(description?: string | null): { bankName: string; note?: string } {
+export function decodeBankDescription(description?: string | null): {
+  bankName: string;
+  note?: string;
+  installment?: InstallmentDescriptionMeta;
+} {
   if (!description) {
     return { bankName: 'Manual', note: undefined };
   }
-  if (!description.startsWith(BANK_PREFIX)) {
-    return { bankName: 'Manual', note: description || undefined };
+
+  let bankName = 'Manual';
+  let installment: InstallmentDescriptionMeta | undefined;
+  const noteLines: string[] = [];
+
+  const lines = description.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (i === 0 && trimmed.startsWith(BANK_PREFIX) && trimmed.endsWith(']')) {
+      const inner = trimmed.slice(BANK_PREFIX.length, -1).trim();
+      bankName = inner || 'Manual';
+      continue;
+    }
+
+    if (trimmed.startsWith(INST_PREFIX) && trimmed.endsWith(']')) {
+      const inner = trimmed.slice(INST_PREFIX.length, -1);
+      const segments = inner.split('|');
+      if (segments.length >= 2) {
+        const [groupId, ratio, totalAmtRaw] = segments;
+        const [numStr, totalStr] = ratio.split('/');
+        const number = Number.parseInt(numStr, 10);
+        const total = Number.parseInt(totalStr, 10);
+        const totalAmount = totalAmtRaw ? Number.parseFloat(totalAmtRaw) : undefined;
+        if (groupId && Number.isFinite(number) && Number.isFinite(total) && total > 1) {
+          installment = {
+            groupId,
+            number,
+            total,
+            totalAmount:
+              totalAmount && Number.isFinite(totalAmount) && totalAmount > 0
+                ? totalAmount
+                : undefined,
+          };
+          continue;
+        }
+      }
+    }
+
+    if (trimmed.length > 0 || noteLines.length > 0) {
+      noteLines.push(line);
+    }
   }
-  const endIdx = description.indexOf(']');
-  if (endIdx <= BANK_PREFIX.length) {
-    return { bankName: 'Manual', note: description };
-  }
-  const bankName = description.substring(BANK_PREFIX.length, endIdx);
-  const newlineIdx = description.indexOf('\n', endIdx);
-  const note = newlineIdx >= 0 ? description.substring(newlineIdx + 1).trim() : '';
+
+  const note = noteLines.join('\n').trim();
   return {
-    bankName: bankName || 'Manual',
+    bankName,
     note: note || undefined,
+    installment,
   };
 }
 

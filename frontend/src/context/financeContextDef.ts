@@ -2,11 +2,14 @@ import { createContext, useContext } from 'react';
 import type {
   Account,
   AccountType,
+  AppAlert,
   BankSpendingSummary,
   CategoryBudget,
   CategoryId,
   DaySpending,
+  InstallmentPlanSummary,
   MonthSpending,
+  NotificationPreferences,
   PaymentMethod,
   Transaction,
   TransactionType,
@@ -23,6 +26,8 @@ export interface TransactionInput {
   dateIso: string;
   note?: string;
   isBusiness?: boolean;
+  installmentCount?: number;
+  firstInstallmentDateIso?: string;
 }
 
 export interface AccountInput {
@@ -58,16 +63,31 @@ export interface FinanceContextData {
   accountsInitialTotal: number;
   totalIncome: number;
   totalExpenses: number;
+  futureInstallmentsTotal: number;
   monthlyBudget: {
     limit: number;
     spent: number;
     remaining: number;
     percentage: number;
   };
+  installmentPlans: InstallmentPlanSummary[];
+  notificationPreferences: NotificationPreferences;
+  updateNotificationPreferences: (partial: Partial<NotificationPreferences>) => Promise<void>;
+  appAlerts: AppAlert[];
+  unreadAlertsCount: number;
+  dismissAlert: (alertId: string) => void;
+  dismissAllAlerts: () => void;
+  restoreDismissedAlerts: () => void;
   refreshData: () => Promise<void>;
   addTransaction: (input: TransactionInput) => Promise<{ success: boolean; error?: string }>;
   updateTransaction: (id: string, input: TransactionInput) => Promise<{ success: boolean; error?: string }>;
+  convertTransactionToInstallments: (
+    tx: Transaction,
+    installmentCount: number,
+    firstDateIso?: string,
+  ) => Promise<{ success: boolean; error?: string }>;
   deleteTransaction: (id: string) => Promise<{ success: boolean; error?: string }>;
+  deleteInstallmentGroup: (groupId: string) => Promise<{ success: boolean; error?: string }>;
   addAccount: (input: AccountInput) => Promise<{ success: boolean; error?: string }>;
   updateAccount: (id: string, input: AccountInput) => Promise<{ success: boolean; error?: string }>;
   deleteAccount: (id: string) => Promise<{ success: boolean; error?: string }>;

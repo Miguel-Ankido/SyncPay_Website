@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  CalendarClock,
   CreditCard,
   Plus,
   ShieldAlert,
@@ -17,6 +18,7 @@ import {
   getBankColor,
   isImageAvatarUri,
 } from '../../lib/financeUtils';
+import { isFutureInstallment } from '../../lib/installmentUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { Transaction } from '../../types/finance';
@@ -28,6 +30,7 @@ interface OverviewTabProps {
   onEditTransaction: (tx: Transaction) => void;
   onNavigateTab: (tab: DashboardTabKey) => void;
   onOpenProfile?: () => void;
+  onOpenAlerts?: (initialTab?: 'ALERTS' | 'PREFERENCES') => void;
 }
 
 export const OverviewTab: React.FC<OverviewTabProps> = ({
@@ -35,6 +38,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   onEditTransaction,
   onNavigateTab,
   onOpenProfile,
+  onOpenAlerts,
 }) => {
   const { user } = useAuth();
   const {
@@ -42,12 +46,16 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     accountsInitialTotal,
     totalIncome,
     totalExpenses,
+    futureInstallmentsTotal,
     monthlyBudget,
     transactions,
     accounts,
     accountBalances,
     weeklyData,
     categories,
+    appAlerts,
+    installmentPlans,
+    dismissAlert,
   } = useFinance();
 
   const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
@@ -64,7 +72,8 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   const weekTotal = weeklyData.reduce((sum, d) => sum + d.amount, 0);
   const maxDayAmount = Math.max(...weeklyData.map((d) => d.amount), 1);
 
-  const recentTransactions = transactions.slice(0, 6);
+  const recentTransactions = transactions.filter((t) => !isFutureInstallment(t)).slice(0, 6);
+  const topAppAlert = appAlerts[0] || null;
   const activeAccounts = accounts.filter((a) => a.isActive);
   const topBudgetCategories = categories.filter((c) => c.id !== 'salary').slice(0, 4);
 
@@ -112,6 +121,54 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           Editar Foto / Perfil
         </button>
       </div>
+
+      {/* Aviso prioritário do Motor de Alertas (Parcelas Restantes ou Proximidade de Limite) */}
+      {topAppAlert && (
+        <div
+          className={`p-4 sm:p-5 rounded-3xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            topAppAlert.severity === 'danger'
+              ? 'bg-rose-950/45 border-rose-500/45'
+              : topAppAlert.severity === 'warning'
+                ? 'bg-amber-950/45 border-amber-500/45'
+                : 'bg-[#250d30]/75 border-brandPurple/50'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-2xl bg-black/35 text-neon flex-shrink-0">
+              <CalendarClock className="w-5 h-5" />
+            </div>
+            <div>
+              <span className="text-[11px] font-black uppercase tracking-wider text-neon">
+                {topAppAlert.kind === 'INSTALLMENT_PROGRESS'
+                  ? 'Alerta de Parcelamento'
+                  : 'Alerta de Limite'}
+              </span>
+              <h4 className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                {topAppAlert.title}
+              </h4>
+              <p className="text-xs sm:text-sm text-slate-200 mt-0.5">{topAppAlert.message}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-center flex-shrink-0">
+            {onOpenAlerts && (
+              <button
+                type="button"
+                onClick={() => onOpenAlerts('ALERTS')}
+                className="px-3.5 py-2 rounded-xl bg-black/40 hover:bg-black/60 border border-white/15 text-xs font-bold text-neon transition"
+              >
+                Ver Todos ({appAlerts.length})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => dismissAlert(topAppAlert.id)}
+              className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-slate-300 transition"
+            >
+              Dispensar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Aviso de Metas Extrapoladas */}
       {isTotalBudgetOverIncome && (
@@ -244,6 +301,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </p>
           <p className="text-[11px] text-slate-400 mt-1.5">
             {formatBRL(currentMonthSpent)} gastos neste mês
+            {futureInstallmentsTotal > 0 ? ` • +${formatBRL(futureInstallmentsTotal)} futuros` : ''}
           </p>
         </div>
 
@@ -603,7 +661,14 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                         />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate">{tx.title}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold text-white truncate">{tx.title}</p>
+                          {tx.installmentTotal && tx.installmentTotal > 1 && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#250d30] text-neon border border-neon/40 text-[10px] font-black flex-shrink-0">
+                              {tx.installmentNumber || 1}/{tx.installmentTotal}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-slate-400">
                           <span
                             className="px-1.5 py-0.5 rounded font-bold text-[10px]"
@@ -635,6 +700,54 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           )}
         </div>
       </div>
+      {/* Resumo de Compras Parceladas Ativas */}
+      {installmentPlans.length > 0 && (
+        <div className="p-6 rounded-3xl bg-[#140a1d]/90 border border-white/10">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-brandPurple-light">
+                Parcelamentos
+              </span>
+              <h3 className="text-lg font-extrabold text-white">Compras Parceladas Ativas</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab('transactions')}
+              className="text-xs font-bold text-neon hover:underline"
+            >
+              Ver no Extrato →
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {installmentPlans.slice(0, 6).map((plan) => (
+              <div
+                key={plan.groupId}
+                className="p-4 rounded-2xl bg-black/35 border border-white/10 flex flex-col justify-between gap-2"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-white truncate">{plan.title}</p>
+                    <p className="text-[11px] text-slate-400">{plan.bankName}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-lg bg-[#250d30] border border-neon/40 text-neon text-[11px] font-black flex-shrink-0">
+                    {plan.currentInstallment}/{plan.totalInstallments}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
+                  <span className="text-slate-400">
+                    {plan.remainingCount > 0
+                      ? `Faltam ${plan.remainingCount} de ${plan.totalInstallments}`
+                      : 'Última parcela neste mês'}
+                  </span>
+                  <span className="font-black text-white">
+                    {plan.remainingCount > 0 ? formatBRL(plan.remainingAmount) : formatBRL(plan.currentAmount)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

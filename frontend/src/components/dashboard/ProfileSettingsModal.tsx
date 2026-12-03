@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   Camera,
   CheckCircle2,
   Link2,
@@ -11,12 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/authContextDef';
+import { useFinance } from '../../context/financeContextDef';
 import { formatBRL, isImageAvatarUri } from '../../lib/financeUtils';
 import type { AuthUserProfile } from '../../types/auth';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onOpenNotificationsMenu?: () => void;
 }
 
 const AVATAR_PRESETS = ['💼', '🚀', '💎', '👑', '⚡', '🛡️', '🎯', '🦁', '🔥', '💰', '🤖', '🌟'];
@@ -55,8 +58,10 @@ async function resizeImageFileToDataUri(file: File): Promise<string> {
 const ProfileSettingsModalContent: React.FC<{
   user: AuthUserProfile;
   onClose: () => void;
-}> = ({ user, onClose }) => {
+  onOpenNotificationsMenu?: () => void;
+}> = ({ user, onClose, onOpenNotificationsMenu }) => {
   const { updateProfile } = useAuth();
+  const { notificationPreferences } = useFinance();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialAvatar = user.avatarUrl || '';
@@ -323,6 +328,30 @@ const ProfileSettingsModalContent: React.FC<{
             </div>
           </div>
 
+          {onOpenNotificationsMenu && (
+            <button
+              type="button"
+              onClick={onOpenNotificationsMenu}
+              className="w-full p-3.5 rounded-2xl bg-black/40 hover:bg-black/60 border border-brandPurple/40 flex items-center justify-between gap-3 text-left transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Bell className="w-4 h-4 text-neon flex-shrink-0" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-bold text-white">
+                    Controle de Notificações &amp; Alertas
+                  </span>
+                  <span className="block text-[11px] text-slate-400 truncate">
+                    Parcelas ({notificationPreferences.alert_installments_enabled ? 'ON' : 'OFF'}) • Limite{' '}
+                    {notificationPreferences.alert_limit_enabled
+                      ? `${notificationPreferences.limit_alert_threshold}%`
+                      : 'OFF'}
+                  </span>
+                </div>
+              </div>
+              <span className="text-[11px] font-black text-neon flex-shrink-0">Configurar →</span>
+            </button>
+          )}
+
           <button
             type="submit"
             disabled={saving || processingPhoto}
@@ -340,6 +369,7 @@ const ProfileSettingsModalContent: React.FC<{
 export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   isOpen,
   onClose,
+  onOpenNotificationsMenu,
 }) => {
   const { user } = useAuth();
   if (!isOpen || !user) return null;
@@ -348,6 +378,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       key={`${user.id}-${user.avatarUrl || ''}`}
       user={user}
       onClose={onClose}
+      onOpenNotificationsMenu={onOpenNotificationsMenu}
     />
   );
 };
