@@ -8,7 +8,11 @@ import {
   formatBRL,
 } from '../../lib/financeUtils';
 import { useFinance } from '../../context/financeContextDef';
-import { splitInstallmentAmounts, stripInstallmentSuffix } from '../../lib/installmentUtils';
+import {
+  addMonthsClamped,
+  splitInstallmentAmounts,
+  stripInstallmentSuffix,
+} from '../../lib/installmentUtils';
 import type { CategoryId, PaymentMethod, Transaction, TransactionType } from '../../types/finance';
 
 interface TransactionModalProps {
@@ -90,6 +94,11 @@ const TransactionModalContent: React.FC<{
     const d = new Date();
     d.setDate(d.getDate() - daysAgo);
     setDateTimeLocal(toLocalDateTimeInput(d.getTime()));
+  };
+
+  const handleNextMonthDate = () => {
+    const next = addMonthsClamped(new Date(), 1);
+    setDateTimeLocal(toLocalDateTimeInput(next.getTime()));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -298,7 +307,7 @@ const TransactionModalContent: React.FC<{
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                  Data e Hora
+                  {isInstallment ? 'Data da 1ª Parcela' : 'Data e Hora'}
                 </label>
                 <div className="flex gap-2 text-[11px]">
                   <button
@@ -315,6 +324,15 @@ const TransactionModalContent: React.FC<{
                   >
                     Ontem
                   </button>
+                  {isInstallment && (
+                    <button
+                      type="button"
+                      onClick={handleNextMonthDate}
+                      className="text-brandPurple-light hover:underline font-semibold"
+                    >
+                      Próx. mês
+                    </button>
+                  )}
                 </div>
               </div>
               <input
