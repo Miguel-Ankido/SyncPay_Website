@@ -23,7 +23,7 @@ import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
 import type { Transaction } from '../../types/finance';
 
-export type DashboardTabKey = 'overview' | 'transactions' | 'accounts' | 'budgets' | 'analytics';
+export type DashboardTabKey = 'overview' | 'transactions' | 'accounts' | 'budgets' | 'analytics' | 'admin';
 
 interface OverviewTabProps {
   onNewTransaction: () => void;

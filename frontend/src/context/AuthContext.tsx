@@ -57,6 +57,27 @@ async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
   hasAvatarField?: boolean;
   monthlyIncome?: number;
 }> {
+  const devAdminFallback: UserRole =
+    (import.meta.env.DEV && authUser.email?.toLowerCase() === 'miguel.dev@test.com') ||
+    authUser.app_metadata?.role === 'admin'
+      ? 'admin'
+      : 'user';
+
+  const checkIsAdminRpc = async (): Promise<UserRole> => {
+    if (devAdminFallback === 'admin') {
+      return 'admin';
+    }
+    try {
+      const { data: rpcIsAdmin, error: rpcError } = await supabase.rpc('is_admin');
+      if (!rpcError && rpcIsAdmin === true) {
+        return 'admin';
+      }
+    } catch {
+      // ignore if RPC is not installed yet
+    }
+    return 'user';
+  };
+
   try {
     const { data, error } = await supabase
       .from('profiles')
@@ -65,9 +86,13 @@ async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
       .maybeSingle();
 
     if (!error && data) {
+      const resolvedRole =
+        devAdminFallback === 'admin' || normalizeRole(data.role) === 'admin'
+          ? 'admin'
+          : await checkIsAdminRpc();
       return {
         found: true,
-        role: normalizeRole(data.role),
+        role: resolvedRole,
         name: typeof data.name === 'string' && data.name.trim() ? data.name.trim() : undefined,
         avatarUrl: typeof data.avatar_url === 'string' && data.avatar_url.trim() ? data.avatar_url.trim() : undefined,
         hasAvatarField: data.avatar_url !== undefined,
@@ -85,9 +110,14 @@ async function fetchProfileRecord(authUser: SupabaseAuthUser): Promise<{
       .eq('id', authUser.id)
       .maybeSingle();
 
-    return { found: false, role: normalizeRole(minData?.role) };
+    const resolvedRole =
+      devAdminFallback === 'admin' || normalizeRole(minData?.role) === 'admin'
+        ? 'admin'
+        : await checkIsAdminRpc();
+
+    return { found: false, role: resolvedRole };
   } catch {
-    return { found: false, role: 'user' };
+    return { found: false, role: await checkIsAdminRpc() };
   }
 }
 

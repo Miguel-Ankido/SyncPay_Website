@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  ShieldCheck,
   Smartphone,
   Target,
   Wallet,
@@ -22,6 +23,7 @@ import { useFinance } from '../../context/financeContextDef';
 import type { Account, Transaction } from '../../types/finance';
 import { AccountsTab } from './AccountsTab';
 import { AccountModal } from './AccountModal';
+import { AdminTab } from './AdminTab';
 import { AlertsCenterModal } from './AlertsCenterModal';
 import { AnalyticsTab } from './AnalyticsTab';
 import { BudgetsTab } from './BudgetsTab';
@@ -65,6 +67,17 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     open: boolean;
     tab: 'ALERTS' | 'PREFERENCES';
   }>({ open: false, tab: 'ALERTS' });
+
+  const isAdmin = user?.role === 'admin';
+  const visibleTabs = useMemo(
+    () =>
+      isAdmin
+        ? [...TABS, { key: 'admin' as DashboardTabKey, label: 'Admin', icon: ShieldCheck }]
+        : TABS,
+    [isAdmin],
+  );
+  const resolvedActiveTab: DashboardTabKey =
+    activeTab === 'admin' && !isAdmin ? 'overview' : activeTab;
 
   const openAlertsModal = (tab: 'ALERTS' | 'PREFERENCES' = 'ALERTS') => {
     setAlertsModalState({ open: true, tab });
@@ -198,6 +211,11 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               <span className="hidden sm:inline text-xs font-bold text-white max-w-[110px] truncate">
                 {user?.name?.split(' ')[0]}
               </span>
+              {isAdmin && (
+                <span className="hidden md:inline px-1.5 py-0.5 rounded bg-neon/15 border border-neon/45 text-neon text-[9px] font-black uppercase">
+                  ADM
+                </span>
+              )}
               <Settings className="w-3.5 h-3.5 text-slate-400" />
             </button>
 
@@ -232,9 +250,16 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 )}
               </button>
               <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-brandPurple-light">
-                  Conta Conectada
-                </p>
+                <div className="flex items-center gap-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-brandPurple-light">
+                    Conta Conectada
+                  </p>
+                  {isAdmin && (
+                    <span className="px-1.5 py-0.5 rounded bg-neon/15 border border-neon/45 text-neon text-[9px] font-black uppercase">
+                      ADMIN
+                    </span>
+                  )}
+                </div>
                 <p className="text-sm font-black text-white truncate mt-0.5">{user?.name}</p>
                 <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
               </div>
@@ -256,22 +281,32 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           </div>
 
           <nav className="p-2.5 rounded-3xl bg-[#140a1d]/90 border border-white/10 space-y-1">
-            {TABS.map((tab) => {
+            {visibleTabs.map((tab) => {
               const Icon = tab.icon;
-              const active = activeTab === tab.key;
+              const active = resolvedActiveTab === tab.key;
+              const isAdminTab = tab.key === 'admin';
               return (
                 <button
                   key={tab.key}
                   type="button"
                   onClick={() => setActiveTab(tab.key)}
-                  className={`w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition ${
+                  className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition ${
                     active
                       ? 'bg-[#250d30] text-neon border border-brandPurple/50 shadow-purple-glow'
-                      : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
+                      : isAdminTab
+                        ? 'text-neon/90 hover:bg-[#250d30]/60 border border-brandPurple/25 mt-2'
+                        : 'text-slate-300 hover:bg-white/5 hover:text-white border border-transparent'
                   }`}
                 >
-                  <Icon className={`w-4 h-4 ${active ? 'text-neon' : 'text-slate-400'}`} />
-                  <span>{tab.label}</span>
+                  <span className="flex items-center gap-3">
+                    <Icon className={`w-4 h-4 ${active || isAdminTab ? 'text-neon' : 'text-slate-400'}`} />
+                    <span>{tab.label}</span>
+                  </span>
+                  {isAdminTab && (
+                    <span className="px-1.5 py-0.5 rounded bg-neon/15 text-neon text-[9px] font-black uppercase">
+                      DEV
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -308,14 +343,14 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             </div>
           )}
 
-          {isLoading ? (
+          {isLoading && resolvedActiveTab !== 'admin' ? (
             <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-300">
               <Loader2 className="w-8 h-8 text-neon animate-spin" />
               <p className="text-sm font-semibold">Carregando seus dados financeiros do Supabase...</p>
             </div>
           ) : (
             <>
-              {activeTab === 'overview' && (
+              {resolvedActiveTab === 'overview' && (
                 <OverviewTab
                   onNewTransaction={openNewTransaction}
                   onEditTransaction={openEditTransaction}
@@ -324,20 +359,26 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                   onOpenAlerts={openAlertsModal}
                 />
               )}
-              {activeTab === 'transactions' && (
+              {resolvedActiveTab === 'transactions' && (
                 <TransactionsTab
                   onNewTransaction={openNewTransaction}
                   onEditTransaction={openEditTransaction}
                 />
               )}
-              {activeTab === 'accounts' && (
+              {resolvedActiveTab === 'accounts' && (
                 <AccountsTab
                   onNewAccount={openNewAccount}
                   onEditAccount={openEditAccount}
                 />
               )}
-              {activeTab === 'budgets' && <BudgetsTab />}
-              {activeTab === 'analytics' && <AnalyticsTab />}
+              {resolvedActiveTab === 'budgets' && <BudgetsTab />}
+              {resolvedActiveTab === 'analytics' && <AnalyticsTab />}
+              {resolvedActiveTab === 'admin' && (
+                <AdminTab
+                  releaseInfo={releaseInfo}
+                  onBackToOverview={() => setActiveTab('overview')}
+                />
+              )}
             </>
           )}
         </main>
@@ -345,15 +386,15 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
       {/* Navegação Inferior Fixa no Mobile */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-[#12071b]/95 backdrop-blur-xl border-t border-deepPurple-border/60 px-2 py-2 flex items-center justify-around">
-        {TABS.map((tab) => {
+        {visibleTabs.map((tab) => {
           const Icon = tab.icon;
-          const active = activeTab === tab.key;
+          const active = resolvedActiveTab === tab.key;
           return (
             <button
               key={tab.key}
               type="button"
               onClick={() => setActiveTab(tab.key)}
-              className={`flex flex-col items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold transition ${
+              className={`flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-bold transition ${
                 active ? 'text-neon bg-[#250d30]' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -390,6 +431,14 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           setProfileModalOpen(false);
           openAlertsModal('PREFERENCES');
         }}
+        onOpenAdminPanel={
+          isAdmin
+            ? () => {
+                setProfileModalOpen(false);
+                setActiveTab('admin');
+              }
+            : undefined
+        }
       />
 
       <AlertsCenterModal

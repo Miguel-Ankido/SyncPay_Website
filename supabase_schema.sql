@@ -274,3 +274,135 @@ begin
   alter publication supabase_realtime add table public.notification_preferences;
 exception when duplicate_object then null;
 end $$;
+
+-- ============================================================================
+-- 8. RBAC Administrativo, Telemetria Zero-PII e Saúde dos Dispositivos
+-- ============================================================================
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+drop policy if exists "waitlist_admin_read" on public.waitlist;
+create policy "waitlist_admin_read"
+  on public.waitlist for select
+  to authenticated
+  using (public.is_admin());
+
+create table if not exists public.system_health_metrics (
+  id bigint generated always as identity primary key,
+  parser_name text not null,
+  success_rate numeric(5, 2) not null check (success_rate between 0 and 100),
+  blocked_security_events integer not null default 0 check (blocked_security_events >= 0),
+  average_latency_ms integer not null default 0 check (average_latency_ms >= 0),
+  recorded_at timestamptz not null default timezone('utc', now())
+);
+
+alter table public.system_health_metrics enable row level security;
+
+drop policy if exists "health_metrics_admin_read" on public.system_health_metrics;
+create policy "health_metrics_admin_read"
+  on public.system_health_metrics for select
+  to authenticated
+  using (public.is_admin());
+
+create table if not exists public.device_health_reports (
+  id bigint generated always as identity primary key,
+  sqlite_healthy boolean not null,
+  pending_sync_transactions integer not null check (pending_sync_transactions >= 0),
+  app_version text,
+  recorded_at timestamptz not null default timezone('utc', now())
+);
+
+alter table public.device_health_reports enable row level security;
+
+drop policy if exists "device_health_admin_read" on public.device_health_reports;
+create policy "device_health_admin_read"
+  on public.device_health_reports for select
+  to authenticated
+  using (public.is_admin());
+
+create or replace function public.report_device_health(
+  p_sqlite_healthy boolean,
+  p_pending_sync_transactions integer,
+  p_app_version text default null
+)
+returns void
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'authentication required';
+  end if;
+
+  if p_pending_sync_transactions < 0 then
+    raise exception 'pending transaction count cannot be negative';
+  end if;
+
+  insert into public.device_health_reports (
+    sqlite_healthy,
+    pending_sync_transactions,
+    app_version
+  ) values (
+    p_sqlite_healthy,
+    p_pending_sync_transactions,
+    nullif(left(p_app_version, 64), '')
+  );
+end;
+$$;
+
+create or replace function public.admin_system_overview()
+returns table (
+  total_users bigint,
+  total_cloud_transactions bigint
+)
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'administrator role required';
+  end if;
+
+  return query
+  select
+    (select count(*) from public.profiles),
+    (select count(*) from public.transactions where is_deleted = false);
+end;
+$$;
+
+create or replace function public.admin_ping()
+returns timestamptz
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'administrator role required';
+  end if;
+
+  return timezone('utc', now());
+end;
+$$;
+
+revoke all on function public.is_admin() from public;
+revoke all on function public.report_device_health(boolean, integer, text) from public;
+revoke all on function public.admin_system_overview() from public;
+revoke all on function public.admin_ping() from public;
+
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.report_device_health(boolean, integer, text) to authenticated;
+grant execute on function public.admin_system_overview() to authenticated;
+grant execute on function public.admin_ping() to authenticated;
+
+-- Para promover sua conta dev/admin no SQL Editor do Supabase:
+-- update public.profiles set role = 'admin' where id = (select id from auth.users where email = 'miguel.dev@test.com');

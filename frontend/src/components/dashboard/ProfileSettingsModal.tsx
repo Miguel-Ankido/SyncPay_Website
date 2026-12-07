@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Link2,
   Loader2,
+  ShieldCheck,
   Sparkles,
   User,
   Wallet,
@@ -20,6 +21,7 @@ interface ProfileSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenNotificationsMenu?: () => void;
+  onOpenAdminPanel?: () => void;
 }
 
 const AVATAR_PRESETS = ['💼', '🚀', '💎', '👑', '⚡', '🛡️', '🎯', '🦁', '🔥', '💰', '🤖', '🌟'];
@@ -59,7 +61,8 @@ const ProfileSettingsModalContent: React.FC<{
   user: AuthUserProfile;
   onClose: () => void;
   onOpenNotificationsMenu?: () => void;
-}> = ({ user, onClose, onOpenNotificationsMenu }) => {
+  onOpenAdminPanel?: () => void;
+}> = ({ user, onClose, onOpenNotificationsMenu, onOpenAdminPanel }) => {
   const { updateProfile } = useAuth();
   const { notificationPreferences } = useFinance();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -198,7 +201,14 @@ const ProfileSettingsModalContent: React.FC<{
                 )}
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-black text-white truncate">{name.trim() || user.name}</p>
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-black text-white truncate">{name.trim() || user.name}</p>
+                  {user.role === 'admin' && (
+                    <span className="px-1.5 py-0.5 rounded bg-neon/15 border border-neon/45 text-neon text-[9px] font-black uppercase flex-shrink-0">
+                      ADMIN
+                    </span>
+                  )}
+                </div>
                 <p className="text-xs text-slate-400 truncate">{user.email}</p>
                 {user.monthlyIncome ? (
                   <span className="inline-block mt-1 text-[11px] font-bold text-neon">
@@ -328,6 +338,27 @@ const ProfileSettingsModalContent: React.FC<{
             </div>
           </div>
 
+          {user.role === 'admin' && onOpenAdminPanel && (
+            <button
+              type="button"
+              onClick={onOpenAdminPanel}
+              className="w-full p-3.5 rounded-2xl bg-[#250d30]/90 hover:bg-[#371547] border border-neon/45 flex items-center justify-between gap-3 text-left transition shadow-purple-glow"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-neon flex-shrink-0" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-black text-white">
+                    Painel de Administração
+                  </span>
+                  <span className="block text-[11px] text-slate-300 truncate">
+                    Saúde do sistema, segurança, telemetria e laboratório de parser
+                  </span>
+                </div>
+              </div>
+              <span className="text-[11px] font-black text-neon flex-shrink-0">Abrir →</span>
+            </button>
+          )}
+
           {onOpenNotificationsMenu && (
             <button
               type="button"
@@ -370,6 +401,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   isOpen,
   onClose,
   onOpenNotificationsMenu,
+  onOpenAdminPanel,
 }) => {
   const { user } = useAuth();
   if (!isOpen || !user) return null;
@@ -379,6 +411,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       user={user}
       onClose={onClose}
       onOpenNotificationsMenu={onOpenNotificationsMenu}
+      onOpenAdminPanel={onOpenAdminPanel}
     />
   );
 };
