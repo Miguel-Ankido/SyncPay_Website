@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, Loader2, Trash2, X } from 'lucide-react';
+import { AlertCircle, Crown, Loader2, Trash2, X } from 'lucide-react';
 import {
   ACCOUNT_TYPES,
   BANK_CONFIGS,
@@ -8,16 +8,20 @@ import {
   formatBRL,
 } from '../../lib/financeUtils';
 import { useFinance } from '../../context/financeContextDef';
+import { useSubscription } from '../../context/subscriptionContextDef';
 import {
   addMonthsClamped,
   splitInstallmentAmounts,
   stripInstallmentSuffix,
 } from '../../lib/installmentUtils';
+import type { PlanTier } from '../../lib/plans';
 import type { CategoryId, PaymentMethod, Transaction, TransactionType } from '../../types/finance';
+import type { UpgradeReason } from './UpgradePlanModal';
 
 interface TransactionModalProps {
   isOpen: boolean;
   editingTransaction: Transaction | null;
+  onRequestUpgrade?: (reason: UpgradeReason, highlightedPlan?: PlanTier) => void;
   onClose: () => void;
 }
 
@@ -31,8 +35,9 @@ const INSTALLMENT_PRESETS = [2, 3, 4, 5, 6, 10, 12];
 
 const TransactionModalContent: React.FC<{
   editingTransaction: Transaction | null;
+  onRequestUpgrade?: (reason: UpgradeReason, highlightedPlan?: PlanTier) => void;
   onClose: () => void;
-}> = ({ editingTransaction, onClose }) => {
+}> = ({ editingTransaction, onRequestUpgrade, onClose }) => {
   const {
     accounts,
     addTransaction,
@@ -41,6 +46,8 @@ const TransactionModalContent: React.FC<{
     deleteTransaction,
     deleteInstallmentGroup,
   } = useFinance();
+  const { canUse } = useSubscription();
+  const canUseBusinessMode = canUse('business_mode');
 
   const isExistingInstallment = Boolean(
     editingTransaction?.installmentGroupId &&
@@ -467,14 +474,29 @@ const TransactionModalContent: React.FC<{
               />
             </div>
 
-            <label className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/10 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={isBusiness}
-                onChange={(e) => setIsBusiness(e.target.checked)}
-                className="w-4 h-4 accent-[#A3E635]"
-              />
-              <span className="text-xs font-bold text-slate-200">Lançamento PJ</span>
+            <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-black/35 border border-white/10 cursor-pointer select-none">
+              <span className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={isBusiness}
+                  onChange={(e) => {
+                    const nextChecked = e.target.checked;
+                    if (nextChecked && !canUseBusinessMode) {
+                      onRequestUpgrade?.('business_mode', 'ultra');
+                      return;
+                    }
+                    setIsBusiness(nextChecked);
+                  }}
+                  className="w-4 h-4 accent-[#A3E635]"
+                />
+                <span className="text-xs font-bold text-slate-200">Lançamento PJ</span>
+              </span>
+              {!canUseBusinessMode && (
+                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-neon/15 border border-neon/40 text-neon text-[9px] font-black uppercase">
+                  <Crown className="w-2.5 h-2.5" />
+                  ULTRA
+                </span>
+              )}
             </label>
           </div>
 
@@ -628,6 +650,7 @@ const TransactionModalContent: React.FC<{
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
   editingTransaction,
+  onRequestUpgrade,
   onClose,
 }) => {
   if (!isOpen) return null;
@@ -635,6 +658,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     <TransactionModalContent
       key={editingTransaction?.id ?? 'new-transaction'}
       editingTransaction={editingTransaction}
+      onRequestUpgrade={onRequestUpgrade}
       onClose={onClose}
     />
   );

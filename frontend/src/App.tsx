@@ -7,9 +7,11 @@ import { Footer } from './components/Footer';
 import { Hero } from './components/Hero';
 import { HowItWorks } from './components/HowItWorks';
 import { Navbar } from './components/Navbar';
+import { PricingSection } from './components/PricingSection';
 import { WaitlistModal } from './components/WaitlistModal';
 import { useAuth } from './context/authContextDef';
 import { FinanceProvider } from './context/FinanceContext';
+import { useSubscription } from './context/subscriptionContextDef';
 import {
   FALLBACK_APK_URL,
   RELEASES_PAGE_URL,
@@ -25,8 +27,10 @@ const DashboardWorkspace = lazy(() =>
 
 export function App() {
   const { user, isLoading: authLoading, isPasswordRecovery, cancelPasswordRecovery } = useAuth();
+  const { effectivePlan } = useSubscription();
 
   const [preferLanding, setPreferLanding] = useState(false);
+  const [initialAdminRoute] = useState(() => window.location.pathname === '/admin');
   const [isWaitlistOpen, setIsWaitlistOpen] = useState(false);
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
@@ -99,7 +103,13 @@ export function App() {
             }
           >
             <DashboardWorkspace
-              onGoToLanding={() => setPreferLanding(true)}
+              initialTab={initialAdminRoute ? 'admin' : 'overview'}
+              onGoToLanding={() => {
+                if (window.location.pathname === '/admin') {
+                  window.history.replaceState(null, '', '/');
+                }
+                setPreferLanding(true);
+              }}
               onApkDownloadStarted={handleApkDownloadStarted}
               releaseInfo={releaseInfo}
             />
@@ -129,6 +139,11 @@ export function App() {
 
             <HowItWorks />
             <Features />
+            <PricingSection
+              currentPlan={user ? effectivePlan : null}
+              isAuthenticated={Boolean(user)}
+              onStartFree={() => handleOpenAuth('REGISTER')}
+            />
           </main>
 
           <Footer />

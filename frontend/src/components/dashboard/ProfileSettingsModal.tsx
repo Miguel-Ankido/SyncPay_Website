@@ -4,6 +4,7 @@ import {
   Bell,
   Camera,
   CheckCircle2,
+  Crown,
   Link2,
   Loader2,
   ShieldCheck,
@@ -14,13 +15,16 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
+import { useSubscription } from '../../context/subscriptionContextDef';
 import { formatBRL, isImageAvatarUri } from '../../lib/financeUtils';
+import { formatPlanSourceLabel, getPlanBadgeStyle } from '../../lib/plans';
 import type { AuthUserProfile } from '../../types/auth';
 
 interface ProfileSettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenNotificationsMenu?: () => void;
+  onOpenPlansModal?: () => void;
   onOpenAdminPanel?: () => void;
 }
 
@@ -61,10 +65,13 @@ const ProfileSettingsModalContent: React.FC<{
   user: AuthUserProfile;
   onClose: () => void;
   onOpenNotificationsMenu?: () => void;
+  onOpenPlansModal?: () => void;
   onOpenAdminPanel?: () => void;
-}> = ({ user, onClose, onOpenNotificationsMenu, onOpenAdminPanel }) => {
+}> = ({ user, onClose, onOpenNotificationsMenu, onOpenPlansModal, onOpenAdminPanel }) => {
   const { updateProfile } = useAuth();
   const { notificationPreferences } = useFinance();
+  const { effectivePlan, subscription, isAdmin } = useSubscription();
+  const planBadge = getPlanBadgeStyle(effectivePlan);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialAvatar = user.avatarUrl || '';
@@ -203,7 +210,12 @@ const ProfileSettingsModalContent: React.FC<{
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <p className="text-sm font-black text-white truncate">{name.trim() || user.name}</p>
-                  {user.role === 'admin' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase flex-shrink-0 ${planBadge.className}`}
+                  >
+                    {planBadge.label}
+                  </span>
+                  {isAdmin && (
                     <span className="px-1.5 py-0.5 rounded bg-neon/15 border border-neon/45 text-neon text-[9px] font-black uppercase flex-shrink-0">
                       ADMIN
                     </span>
@@ -338,7 +350,36 @@ const ProfileSettingsModalContent: React.FC<{
             </div>
           </div>
 
-          {user.role === 'admin' && onOpenAdminPanel && (
+          {onOpenPlansModal && (
+            <button
+              type="button"
+              onClick={onOpenPlansModal}
+              className="w-full p-3.5 rounded-2xl bg-black/40 hover:bg-[#250d30]/75 border border-brandPurple/40 flex items-center justify-between gap-3 text-left transition"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Crown className="w-4 h-4 text-neon flex-shrink-0" />
+                <div className="min-w-0">
+                  <span className="block text-xs font-black text-white">
+                    Assinatura: SyncPay {planBadge.label}
+                  </span>
+                  <span className="block text-[11px] text-slate-400 truncate">
+                    {subscription
+                      ? `${formatPlanSourceLabel(subscription.planSource)}${
+                          subscription.planExpiresAt
+                            ? ` • até ${new Date(subscription.planExpiresAt).toLocaleDateString('pt-BR')}`
+                            : effectivePlan !== 'free'
+                              ? ' • Vitalício'
+                              : ''
+                        }`
+                      : 'Plano Gratuito • Veja Pro e Ultra'}
+                  </span>
+                </div>
+              </div>
+              <span className="text-[11px] font-black text-neon flex-shrink-0">Planos →</span>
+            </button>
+          )}
+
+          {isAdmin && onOpenAdminPanel && (
             <button
               type="button"
               onClick={onOpenAdminPanel}
@@ -348,10 +389,10 @@ const ProfileSettingsModalContent: React.FC<{
                 <ShieldCheck className="w-4 h-4 text-neon flex-shrink-0" />
                 <div className="min-w-0">
                   <span className="block text-xs font-black text-white">
-                    Painel de Administração
+                    Painel de Administração (/admin)
                   </span>
                   <span className="block text-[11px] text-slate-300 truncate">
-                    Saúde do sistema, segurança, telemetria e laboratório de parser
+                    Liberar planos por e-mail, cortesias VIP e saúde do sistema
                   </span>
                 </div>
               </div>
@@ -401,6 +442,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
   isOpen,
   onClose,
   onOpenNotificationsMenu,
+  onOpenPlansModal,
   onOpenAdminPanel,
 }) => {
   const { user } = useAuth();
@@ -411,6 +453,7 @@ export const ProfileSettingsModal: React.FC<ProfileSettingsModalProps> = ({
       user={user}
       onClose={onClose}
       onOpenNotificationsMenu={onOpenNotificationsMenu}
+      onOpenPlansModal={onOpenPlansModal}
       onOpenAdminPanel={onOpenAdminPanel}
     />
   );

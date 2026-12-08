@@ -72,6 +72,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           <a href="#how-it-works" className="hover:text-neon transition-colors duration-200">
             Como Funciona
           </a>
+          <a href="#pricing" className="hover:text-neon transition-colors duration-200">
+            Planos
+          </a>
           <a href="#security" className="hover:text-neon transition-colors duration-200">
             Segurança
           </a>
@@ -155,6 +158,13 @@ export const Navbar: React.FC<NavbarProps> = ({
               className="px-3 py-2 rounded-xl hover:bg-white/5"
             >
               Recursos
+            </a>
+            <a
+              href="#pricing"
+              onClick={() => setMobileMenuOpen(false)}
+              className="px-3 py-2 rounded-xl hover:bg-white/5"
+            >
+              Planos &amp; Preços
             </a>
             <a
               href="#security"

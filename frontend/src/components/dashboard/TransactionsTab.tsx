@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Crown,
   Download,
   Edit3,
   Plus,
@@ -17,6 +18,7 @@ import {
 } from '../../lib/financeUtils';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
+import { useSubscription } from '../../context/subscriptionContextDef';
 import type { Transaction, TransactionType } from '../../types/finance';
 
 const MONTH_NAMES = [
@@ -27,14 +29,17 @@ const MONTH_NAMES = [
 interface TransactionsTabProps {
   onNewTransaction: () => void;
   onEditTransaction: (tx: Transaction) => void;
+  onOpenUpgrade?: () => void;
 }
 
 export const TransactionsTab: React.FC<TransactionsTabProps> = ({
   onNewTransaction,
   onEditTransaction,
+  onOpenUpgrade,
 }) => {
   const { user } = useAuth();
   const { transactions, accounts, deleteTransaction } = useFinance();
+  const { historyDaysLimit } = useSubscription();
 
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
   const [periodMode, setPeriodMode] = useState<'MONTH' | 'ALL'>('MONTH');
@@ -67,9 +72,33 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
     setPeriodMode('MONTH');
   };
 
+  const historyCutoffMs = useMemo(() => {
+    if (historyDaysLimit === null) return null;
+    const cutoff = new Date();
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - historyDaysLimit);
+    return cutoff.getTime();
+  }, [historyDaysLimit]);
+
+  const hiddenOldCount = useMemo(() => {
+    if (historyCutoffMs === null) return 0;
+    return transactions.filter((tx) => tx.timestamp < historyCutoffMs).length;
+  }, [transactions, historyCutoffMs]);
+
+  const isViewingOlderThanFreeLimit = useMemo(() => {
+    if (historyCutoffMs === null) return false;
+    if (periodMode === 'ALL') return hiddenOldCount > 0;
+    const endOfSelectedMonth = new Date(currentYear, currentMonthIdx + 1, 0, 23, 59, 59, 999).getTime();
+    return endOfSelectedMonth < historyCutoffMs;
+  }, [historyCutoffMs, periodMode, hiddenOldCount, currentYear, currentMonthIdx]);
+
   const filteredTransactions = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return transactions.filter((tx) => {
+      if (historyCutoffMs !== null && tx.timestamp < historyCutoffMs) {
+        return false;
+      }
+
       const txDate = new Date(tx.timestamp);
       const matchesPeriod =
         periodMode === 'ALL' ||
@@ -89,6 +118,7 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
     });
   }, [
     transactions,
+    historyCutoffMs,
     periodMode,
     currentYear,
     currentMonthIdx,
@@ -321,6 +351,30 @@ export const TransactionsTab: React.FC<TransactionsTabProps> = ({
           )}
         </div>
       </div>
+
+      {/* Aviso de limite de histórico (90 dias no plano Free) */}
+      {historyDaysLimit !== null && isViewingOlderThanFreeLimit && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#250d30]/90 to-[#140a1d] border border-brandPurple/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-slate-200">
+            <Crown className="w-4 h-4 text-neon flex-shrink-0 mt-0.5" />
+            <span>
+              O plano <strong>FREE</strong> exibe movimentações dos últimos{' '}
+              <strong>{historyDaysLimit} dias</strong>
+              {hiddenOldCount > 0 ? ` (${hiddenOldCount} lançamento(s) mais antigo(s) preservados na nuvem)` : ''}.
+              Faça upgrade para o <strong>Pro</strong> ou <strong>Ultra</strong> para acessar o histórico completo.
+            </span>
+          </div>
+          {onOpenUpgrade && (
+            <button
+              type="button"
+              onClick={onOpenUpgrade}
+              className="px-4 py-2 rounded-xl bg-neon hover:bg-neon-hover text-slate-950 font-black text-xs shadow-neon transition self-start sm:self-center flex-shrink-0"
+            >
+              Desbloquear Histórico
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Lista Agrupada */}
       {filteredTransactions.length === 0 ? (

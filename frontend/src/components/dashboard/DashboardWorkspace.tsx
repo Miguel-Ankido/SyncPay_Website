@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   Bell,
+  Crown,
   Globe,
   LayoutDashboard,
   Loader2,
@@ -13,13 +14,16 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Target,
   Wallet,
 } from 'lucide-react';
 import type { ApkReleaseInfo } from '../../lib/apkRelease';
 import { formatBRL, isImageAvatarUri } from '../../lib/financeUtils';
+import { getPlanBadgeStyle, type PlanTier } from '../../lib/plans';
 import { useAuth } from '../../context/authContextDef';
 import { useFinance } from '../../context/financeContextDef';
+import { useSubscription } from '../../context/subscriptionContextDef';
 import type { Account, Transaction } from '../../types/finance';
 import { AccountsTab } from './AccountsTab';
 import { AccountModal } from './AccountModal';
@@ -31,8 +35,10 @@ import { OverviewTab, type DashboardTabKey } from './OverviewTab';
 import { ProfileSettingsModal } from './ProfileSettingsModal';
 import { TransactionModal } from './TransactionModal';
 import { TransactionsTab } from './TransactionsTab';
+import { UpgradePlanModal, type UpgradeReason } from './UpgradePlanModal';
 
 interface DashboardWorkspaceProps {
+  initialTab?: DashboardTabKey;
   onGoToLanding: () => void;
   onApkDownloadStarted: () => void;
   releaseInfo: ApkReleaseInfo;
@@ -47,15 +53,24 @@ const TABS: Array<{ key: DashboardTabKey; label: string; icon: React.ComponentTy
 ];
 
 export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
+  initialTab = 'overview',
   onGoToLanding,
   onApkDownloadStarted,
   releaseInfo,
 }) => {
   const { user, logout } = useAuth();
-  const { isLoading, isSyncing, syncError, lastSyncedAt, refreshData, unreadAlertsCount } =
+  const { accounts, isLoading, isSyncing, syncError, lastSyncedAt, refreshData, unreadAlertsCount } =
     useFinance();
+  const {
+    effectivePlan,
+    isAdmin,
+    isLoading: subLoading,
+    walletLimit,
+    subscription,
+    isExpired,
+  } = useSubscription();
 
-  const [activeTab, setActiveTab] = useState<DashboardTabKey>('overview');
+  const [activeTab, setActiveTab] = useState<DashboardTabKey>(initialTab);
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
@@ -67,8 +82,50 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     open: boolean;
     tab: 'ALERTS' | 'PREFERENCES';
   }>({ open: false, tab: 'ALERTS' });
+  const [upgradeModalState, setUpgradeModalState] = useState<{
+    open: boolean;
+    reason: UpgradeReason;
+    highlightedPlan?: PlanTier;
+  }>({ open: false, reason: 'general' });
 
-  const isAdmin = user?.role === 'admin';
+  const openUpgradeModal = useCallback(
+    (reason: UpgradeReason = 'general', highlightedPlan?: PlanTier) => {
+      setUpgradeModalState({ open: true, reason, highlightedPlan });
+    },
+    [],
+  );
+
+  const navigateTab = useCallback((nextTab: DashboardTabKey) => {
+    setActiveTab(nextTab);
+    if (nextTab === 'admin') {
+      if (window.location.pathname !== '/admin') {
+        window.history.pushState({ tab: 'admin' }, '', '/admin');
+      }
+    } else if (window.location.pathname === '/admin') {
+      window.history.pushState({ tab: nextTab }, '', '/');
+    }
+  }, []);
+
+  // Sincroniza botão Voltar/Avançar do navegador com /admin
+  useEffect(() => {
+    const handlePopState = () => {
+      if (window.location.pathname === '/admin') {
+        setActiveTab('admin');
+      } else {
+        setActiveTab((prev) => (prev === 'admin' ? 'overview' : prev));
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  // Redireciona /admin para / caso o usuário autenticado não seja administrador
+  useEffect(() => {
+    if (!subLoading && !isAdmin && window.location.pathname === '/admin') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [subLoading, isAdmin]);
+
   const visibleTabs = useMemo(
     () =>
       isAdmin
@@ -77,7 +134,9 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
     [isAdmin],
   );
   const resolvedActiveTab: DashboardTabKey =
-    activeTab === 'admin' && !isAdmin ? 'overview' : activeTab;
+    activeTab === 'admin' && !subLoading && !isAdmin ? 'overview' : activeTab;
+
+  const planBadge = getPlanBadgeStyle(effectivePlan);
 
   const openAlertsModal = (tab: 'ALERTS' | 'PREFERENCES' = 'ALERTS') => {
     setAlertsModalState({ open: true, tab });
@@ -94,6 +153,10 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
   };
 
   const openNewAccount = () => {
+    if (walletLimit !== null && accounts.length >= walletLimit) {
+      openUpgradeModal('wallet_limit', 'pro');
+      return;
+    }
     setEditingAcc(null);
     setAccModalOpen(true);
   };
@@ -184,6 +247,20 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
 
             <button
               type="button"
+              onClick={() => openUpgradeModal('general')}
+              title="Ver planos e recursos da sua assinatura"
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border text-[11px] font-black uppercase tracking-wider transition hover:brightness-110 ${planBadge.className}`}
+            >
+              {effectivePlan === 'ultra' ? (
+                <Crown className="w-3.5 h-3.5" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5" />
+              )}
+              <span>{planBadge.label}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => openAlertsModal('ALERTS')}
               title="Central de Alertas e Preferências de Notificações"
               className="relative p-2.5 rounded-xl bg-[#250d30]/90 hover:bg-[#371547] border border-brandPurple/45 text-slate-200 transition"
@@ -264,8 +341,33 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <p className="text-[11px] text-slate-400 truncate">{user?.email}</p>
               </div>
             </div>
+            <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-slate-400">Plano</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded border text-[9px] font-black uppercase ${planBadge.className}`}
+                >
+                  {planBadge.label}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => openUpgradeModal('general')}
+                className="text-[11px] font-bold text-neon hover:underline flex-shrink-0"
+              >
+                {effectivePlan === 'free' ? 'Upgrade →' : isExpired ? 'Renovar' : 'Detalhes'}
+              </button>
+            </div>
+            {subscription?.planSource === 'admin_grant' && effectivePlan !== 'free' && (
+              <p className="mt-1 text-[10px] text-slate-400 truncate">
+                Cortesia{subscription.grantedNote ? ` • ${subscription.grantedNote}` : ''}
+                {subscription.planExpiresAt
+                  ? ` até ${new Date(subscription.planExpiresAt).toLocaleDateString('pt-BR')}`
+                  : ' (Vitalício)'}
+              </p>
+            )}
             {user?.monthlyIncome ? (
-              <div className="mt-3 pt-3 border-t border-white/10 flex items-center justify-between text-xs">
+              <div className="mt-2.5 pt-2.5 border-t border-white/10 flex items-center justify-between text-xs">
                 <span className="text-slate-400">Renda Mensal</span>
                 <span className="font-black text-neon">{formatBRL(user.monthlyIncome)}</span>
               </div>
@@ -273,7 +375,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => setProfileModalOpen(true)}
-                className="mt-3 text-[11px] font-bold text-neon hover:underline block"
+                className="mt-2.5 text-[11px] font-bold text-brandPurple-light hover:text-neon hover:underline block"
               >
                 + Definir renda mensal (opcional)
               </button>
@@ -289,7 +391,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <button
                   key={tab.key}
                   type="button"
-                  onClick={() => setActiveTab(tab.key)}
+                  onClick={() => navigateTab(tab.key)}
                   className={`w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl text-sm font-bold transition ${
                     active
                       ? 'bg-[#250d30] text-neon border border-brandPurple/50 shadow-purple-glow'
@@ -343,7 +445,12 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             </div>
           )}
 
-          {isLoading && resolvedActiveTab !== 'admin' ? (
+          {resolvedActiveTab === 'admin' && subLoading ? (
+            <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-300">
+              <Loader2 className="w-8 h-8 text-neon animate-spin" />
+              <p className="text-sm font-semibold">Validando permissões administrativas...</p>
+            </div>
+          ) : isLoading && resolvedActiveTab !== 'admin' ? (
             <div className="py-24 flex flex-col items-center justify-center gap-3 text-slate-300">
               <Loader2 className="w-8 h-8 text-neon animate-spin" />
               <p className="text-sm font-semibold">Carregando seus dados financeiros do Supabase...</p>
@@ -354,7 +461,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <OverviewTab
                   onNewTransaction={openNewTransaction}
                   onEditTransaction={openEditTransaction}
-                  onNavigateTab={setActiveTab}
+                  onNavigateTab={navigateTab}
                   onOpenProfile={() => setProfileModalOpen(true)}
                   onOpenAlerts={openAlertsModal}
                 />
@@ -363,12 +470,14 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
                 <TransactionsTab
                   onNewTransaction={openNewTransaction}
                   onEditTransaction={openEditTransaction}
+                  onOpenUpgrade={() => openUpgradeModal('history_limit', 'pro')}
                 />
               )}
               {resolvedActiveTab === 'accounts' && (
                 <AccountsTab
                   onNewAccount={openNewAccount}
                   onEditAccount={openEditAccount}
+                  onOpenUpgrade={() => openUpgradeModal('wallet_limit', 'pro')}
                 />
               )}
               {resolvedActiveTab === 'budgets' && <BudgetsTab />}
@@ -376,7 +485,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
               {resolvedActiveTab === 'admin' && (
                 <AdminTab
                   releaseInfo={releaseInfo}
-                  onBackToOverview={() => setActiveTab('overview')}
+                  onBackToOverview={() => navigateTab('overview')}
                 />
               )}
             </>
@@ -393,7 +502,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
             <button
               key={tab.key}
               type="button"
-              onClick={() => setActiveTab(tab.key)}
+              onClick={() => navigateTab(tab.key)}
               className={`flex flex-col items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] sm:text-[11px] font-bold transition ${
                 active ? 'text-neon bg-[#250d30]' : 'text-slate-400 hover:text-white'
               }`}
@@ -409,6 +518,7 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
       <TransactionModal
         isOpen={txModalOpen}
         editingTransaction={editingTx}
+        onRequestUpgrade={(reason, plan) => openUpgradeModal(reason, plan)}
         onClose={() => {
           setTxModalOpen(false);
           setEditingTx(null);
@@ -431,11 +541,15 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
           setProfileModalOpen(false);
           openAlertsModal('PREFERENCES');
         }}
+        onOpenPlansModal={() => {
+          setProfileModalOpen(false);
+          openUpgradeModal('general');
+        }}
         onOpenAdminPanel={
           isAdmin
             ? () => {
                 setProfileModalOpen(false);
-                setActiveTab('admin');
+                navigateTab('admin');
               }
             : undefined
         }
@@ -445,7 +559,14 @@ export const DashboardWorkspace: React.FC<DashboardWorkspaceProps> = ({
         isOpen={alertsModalState.open}
         initialTab={alertsModalState.tab}
         onClose={() => setAlertsModalState((prev) => ({ ...prev, open: false }))}
-        onNavigateTab={setActiveTab}
+        onNavigateTab={navigateTab}
+      />
+
+      <UpgradePlanModal
+        isOpen={upgradeModalState.open}
+        reason={upgradeModalState.reason}
+        highlightedPlan={upgradeModalState.highlightedPlan}
+        onClose={() => setUpgradeModalState((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );

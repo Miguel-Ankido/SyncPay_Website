@@ -1,4 +1,55 @@
+import {
+  normalizePlanSource,
+  normalizePlanTier,
+  resolveEffectivePlan,
+  type PlanSource,
+  type PlanTier,
+} from './plans';
 import { supabase } from './supabase';
+
+export interface AdminUserSubscriptionRow {
+  userId: string;
+  email: string;
+  createdAt: string;
+  planTier: PlanTier;
+  planSource: PlanSource;
+  planExpiresAt: string | null;
+  grantedNote: string | null;
+  updatedAt: string;
+  effectivePlan: PlanTier;
+}
+
+export interface VipEmailGrantRow {
+  id: string;
+  email: string;
+  planTier: 'pro' | 'ultra';
+  planExpiresAt: string | null;
+  grantedNote: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface AdminSetPlanResult {
+  status: 'updated_user' | 'vip_preauthorized' | 'vip_removed';
+  userId?: string;
+  email: string;
+  planTier: PlanTier;
+  planSource?: PlanSource;
+  planExpiresAt?: string | null;
+  grantedNote?: string | null;
+}
+
+function translateAdminRpcError(rawMessage: string | undefined): string {
+  const msg = (rawMessage || '').trim();
+  const lower = msg.toLowerCase();
+  if (lower.includes('forbidden')) {
+    return 'Acesso negado: confirme que seu e-mail foi cadastrado na tabela public.admin_users no SQL Editor do Supabase.';
+  }
+  if (lower.includes('could not find the function') || lower.includes('does not exist')) {
+    return 'Funções administrativas não encontradas no Supabase. Execute o arquivo supabase_monetization_migration.sql no SQL Editor.';
+  }
+  return msg || 'Ocorreu um erro inesperado ao comunicar com o Supabase.';
+}
 
 export interface SystemOverview {
   totalUsers: number;
@@ -453,6 +504,160 @@ export const adminService = {
         serverTime: null,
         viaRpc: false,
         error: err instanceof Error ? err.message : 'Falha ao conectar ao Supabase.',
+      };
+    }
+  },
+
+  async listUsers(
+    searchEmail?: string | null,
+    filterPlan?: string | null,
+  ): Promise<{ data: AdminUserSubscriptionRow[]; error: string | null }> {
+    try {
+      const { data, error } = await supabase.rpc('admin_list_users', {
+        search_email: searchEmail?.trim() ? searchEmail.trim() : null,
+        filter_plan: filterPlan && filterPlan !== 'all' ? filterPlan : null,
+      });
+
+      if (error) {
+        return { data: [], error: translateAdminRpcError(error.message) };
+      }
+
+      const rows = Array.isArray(data) ? (data as unknown[]) : [];
+      const mapped: AdminUserSubscriptionRow[] = rows
+        .map((item) => {
+          const row = asRecord(item);
+          if (!row) return null;
+          const planTier = normalizePlanTier(row.plan_tier);
+          const planExpiresAt =
+            typeof row.plan_expires_at === 'string' ? row.plan_expires_at : null;
+          const effectivePlan = row.effective_plan
+            ? normalizePlanTier(row.effective_plan)
+            : resolveEffectivePlan(planTier, planExpiresAt);
+
+          return {
+            userId: asString(row.user_id),
+            email: asString(row.email),
+            createdAt: asString(row.created_at),
+            planTier,
+            planSource: normalizePlanSource(row.plan_source),
+            planExpiresAt,
+            grantedNote: typeof row.granted_note === 'string' ? row.granted_note : null,
+            updatedAt: asString(row.updated_at),
+            effectivePlan,
+          };
+        })
+        .filter((item): item is AdminUserSubscriptionRow => Boolean(item && item.userId));
+
+      return { data: mapped, error: null };
+    } catch (err) {
+      return {
+        data: [],
+        error: translateAdminRpcError(err instanceof Error ? err.message : undefined),
+      };
+    }
+  },
+
+  async setUserPlan(params: {
+    targetEmail: string;
+    newPlan: PlanTier;
+    expiresAt?: string | null;
+    note?: string | null;
+  }): Promise<{ data: AdminSetPlanResult | null; error: string | null }> {
+    try {
+      const { data, error } = await supabase.rpc('admin_set_user_plan', {
+        target_email: params.targetEmail.trim().toLowerCase(),
+        new_plan: params.newPlan,
+        expires_at: params.expiresAt ?? null,
+        note: params.note?.trim() ? params.note.trim() : null,
+      });
+
+      if (error) {
+        return { data: null, error: translateAdminRpcError(error.message) };
+      }
+
+      const rec = asRecord(data);
+      const rawStatus = asString(rec?.status);
+      const status: AdminSetPlanResult['status'] =
+        rawStatus === 'vip_preauthorized'
+          ? 'vip_preauthorized'
+          : rawStatus === 'vip_removed'
+            ? 'vip_removed'
+            : 'updated_user';
+
+      return {
+        data: {
+          status,
+          userId: typeof rec?.user_id === 'string' ? rec.user_id : undefined,
+          email: asString(rec?.email, params.targetEmail.trim().toLowerCase()),
+          planTier: normalizePlanTier(rec?.plan_tier ?? params.newPlan),
+          planSource: rec?.plan_source ? normalizePlanSource(rec.plan_source) : undefined,
+          planExpiresAt:
+            typeof rec?.plan_expires_at === 'string' ? rec.plan_expires_at : null,
+          grantedNote: typeof rec?.granted_note === 'string' ? rec.granted_note : null,
+        },
+        error: null,
+      };
+    } catch (err) {
+      return {
+        data: null,
+        error: translateAdminRpcError(err instanceof Error ? err.message : undefined),
+      };
+    }
+  },
+
+  async listVipGrants(): Promise<{ data: VipEmailGrantRow[]; error: string | null }> {
+    try {
+      const { data, error } = await supabase.rpc('admin_list_vip_grants');
+
+      if (error) {
+        return { data: [], error: translateAdminRpcError(error.message) };
+      }
+
+      const rows = Array.isArray(data) ? (data as unknown[]) : [];
+      const mapped: VipEmailGrantRow[] = rows
+        .map((item) => {
+          const row = asRecord(item);
+          if (!row) return null;
+          const tier = row.plan_tier === 'ultra' ? 'ultra' : 'pro';
+          return {
+            id: asString(row.id),
+            email: asString(row.email),
+            planTier: tier,
+            planExpiresAt:
+              typeof row.plan_expires_at === 'string' ? row.plan_expires_at : null,
+            grantedNote: typeof row.granted_note === 'string' ? row.granted_note : null,
+            createdBy: typeof row.created_by === 'string' ? row.created_by : null,
+            createdAt: asString(row.created_at),
+          };
+        })
+        .filter((item): item is VipEmailGrantRow => Boolean(item && item.email));
+
+      return { data: mapped, error: null };
+    } catch (err) {
+      return {
+        data: [],
+        error: translateAdminRpcError(err instanceof Error ? err.message : undefined),
+      };
+    }
+  },
+
+  async removeVipGrant(
+    targetEmail: string,
+  ): Promise<{ removed: boolean; error: string | null }> {
+    try {
+      const { data, error } = await supabase.rpc('admin_remove_vip_grant', {
+        target_email: targetEmail.trim().toLowerCase(),
+      });
+
+      if (error) {
+        return { removed: false, error: translateAdminRpcError(error.message) };
+      }
+
+      return { removed: Boolean(data), error: null };
+    } catch (err) {
+      return {
+        removed: false,
+        error: translateAdminRpcError(err instanceof Error ? err.message : undefined),
       };
     }
   },

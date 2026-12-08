@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
-import { CreditCard, Edit3, Plus, Trash2, Wallet } from 'lucide-react';
+import { CreditCard, Crown, Edit3, Lock, Plus, Trash2, Wallet } from 'lucide-react';
 import { ACCOUNT_TYPES, formatBRL } from '../../lib/financeUtils';
 import { useFinance } from '../../context/financeContextDef';
+import { useSubscription } from '../../context/subscriptionContextDef';
 import type { Account } from '../../types/finance';
 
 interface AccountsTabProps {
   onNewAccount: () => void;
   onEditAccount: (account: Account) => void;
+  onOpenUpgrade?: () => void;
 }
 
 export const AccountsTab: React.FC<AccountsTabProps> = ({
   onNewAccount,
   onEditAccount,
+  onOpenUpgrade,
 }) => {
   const { accounts, accountBalances, accountsInitialTotal, deleteAccount } = useFinance();
+  const { effectivePlan, walletLimit } = useSubscription();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const isAtWalletLimit = walletLimit !== null && accounts.length >= walletLimit;
 
   const totalAcrossAccounts = accounts
     .filter((a) => a.isActive)
@@ -33,12 +39,39 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
         <button
           type="button"
           onClick={onNewAccount}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-neon hover:bg-neon-hover text-slate-950 font-black text-xs sm:text-sm shadow-neon transition"
+          className={`inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl font-black text-xs sm:text-sm transition ${
+            isAtWalletLimit
+              ? 'bg-[#250d30] hover:bg-[#371547] border border-neon/50 text-neon shadow-purple-glow'
+              : 'bg-neon hover:bg-neon-hover text-slate-950 shadow-neon'
+          }`}
         >
-          <Plus className="w-4 h-4" />
-          <span>Nova Conta / Carteira</span>
+          {isAtWalletLimit ? <Lock className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+          <span>{isAtWalletLimit ? 'Desbloquear + Carteiras (Pro)' : 'Nova Conta / Carteira'}</span>
         </button>
       </div>
+
+      {/* Aviso amigável quando atingiu o limite de 2 carteiras no Free */}
+      {isAtWalletLimit && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-[#250d30]/90 to-[#140a1d] border border-brandPurple/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-slate-200">
+            <Crown className="w-4 h-4 text-neon flex-shrink-0 mt-0.5" />
+            <span>
+              Você atingiu o limite de <strong>{walletLimit} carteiras</strong> do plano{' '}
+              <strong>FREE</strong>. Faça upgrade para o <strong>SyncPay Pro</strong> ou{' '}
+              <strong>Ultra</strong> para criar carteiras e bancos ilimitados.
+            </span>
+          </div>
+          {onOpenUpgrade && (
+            <button
+              type="button"
+              onClick={onOpenUpgrade}
+              className="px-4 py-2 rounded-xl bg-neon hover:bg-neon-hover text-slate-950 font-black text-xs shadow-neon transition self-start sm:self-center flex-shrink-0"
+            >
+              Ver Planos
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Resumo das contas */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -60,7 +93,15 @@ export const AccountsTab: React.FC<AccountsTabProps> = ({
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
             Carteiras Cadastradas
           </span>
-          <p className="text-2xl font-black text-white mt-1">{accounts.length}</p>
+          <div className="flex items-baseline gap-2 mt-1">
+            <p className="text-2xl font-black text-white">
+              {accounts.length}
+              {walletLimit !== null ? ` / ${walletLimit}` : ''}
+            </p>
+            <span className="text-[10px] font-bold uppercase text-brandPurple-light">
+              {walletLimit !== null ? 'Plano Free' : `Ilimitadas (${effectivePlan.toUpperCase()})`}
+            </span>
+          </div>
         </div>
       </div>
 
